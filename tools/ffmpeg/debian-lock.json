@@ -1,0 +1,34 @@
+{
+  "package": "ffmpeg",
+  "version": "7:5.1.9-0+deb12u1",
+  "architecture": "amd64",
+  "pool_urls": [
+    "https://deb.debian.org/debian/pool/main/f/ffmpeg/",
+    "https://snapshot.debian.org/archive/debian/20260517T024156Z/pool/main/f/ffmpeg/"
+  ],
+  "apt_snapshots": {
+    "bookworm": "https://snapshot.debian.org/archive/debian/20260517T024156Z/",
+    "bookworm-security": "https://snapshot.debian.org/archive/debian-security/20260515T212054Z/"
+  },
+  "buildinfo_url": "https://buildinfos.debian.net/buildinfo-pool/f/ffmpeg/ffmpeg_5.1.9-0+deb12u1_amd64.buildinfo",
+  "runtime": {
+    "ffmpeg_5.1.9-0+deb12u1_amd64.deb": "2ba8ead87657c123ce6de2de5ecdbc1fb4ead9a4b317b85b8ec41e16c890fe01",
+    "libavcodec59_5.1.9-0+deb12u1_amd64.deb": "a1c6cfeefe7437ad3ff999d3dad39edb9cfd4d2068a944243fa4f313470b59b1",
+    "libavdevice59_5.1.9-0+deb12u1_amd64.deb": "d14e0e21ee3b18be7324db7ab1a98e42acdca61095cad8df4cbda96c514d0705",
+    "libavfilter8_5.1.9-0+deb12u1_amd64.deb": "9df19ac34117740af851af569c3df05c16e20a319cedd832eafb9abde950c384",
+    "libavformat59_5.1.9-0+deb12u1_amd64.deb": "35216a7786f2bde3c9c00ffa0574ed27c63cb231726aa03ae3664a36946ef01c",
+    "libavutil57_5.1.9-0+deb12u1_amd64.deb": "3e2c42d9e7235c96cb0329dbe3c13377faaa5aba81ac2d6f3cf54fcd978c9a5f",
+    "libpostproc56_5.1.9-0+deb12u1_amd64.deb": "c6ea1be8d11ee56ae2c9ae749edc2f38a3baaa949f882affdb859e1f69e6a168",
+    "libswresample4_5.1.9-0+deb12u1_amd64.deb": "255406cbb7589751bc5b67efdbc21be01130b9551f5eff2dfe6db2f3e4888a6d",
+    "libswscale6_5.1.9-0+deb12u1_amd64.deb": "9ed5ebab74fc46bfb72f1e4d4cd7769cc98ac67a3320551958f8a507747df450"
+  },
+  "source_record": "ffmpeg_5.1.9-0+deb12u1.dsc",
+  "buildinfo": "ffmpeg_5.1.9-0+deb12u1_amd64.buildinfo",
+  "source": {
+    "ffmpeg_5.1.9.orig.tar.xz": "d9b593bb2ba93d4b50f74177e0cdcd41747e708596367deed0c30348a71dd176",
+    "ffmpeg_5.1.9.orig.tar.xz.asc": "443e6cdfe1560aab22f90ec40a967866ee04d5bbea32bc32625bd6e514d589f4",
+    "ffmpeg_5.1.9-0+deb12u1.debian.tar.xz": "71b20472ecd2764bc98e3229d34c0f7c8dcfe4a6cbacc23fd5604c23bac04632",
+    "ffmpeg_5.1.9-0+deb12u1.dsc": "055f82fca9a92f1d47216be2c2488d09373c7ca154806fbc36b0127c191d5104",
+    "ffmpeg_5.1.9-0+deb12u1_amd64.buildinfo": "d31cb7d27913e56306ff85a226ccabdab3ab1b1407c49c95ca2448d9e9159338"
+  }
+}

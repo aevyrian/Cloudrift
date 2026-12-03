@@ -48,6 +48,8 @@ jobs:
           python tools/check_release_privacy.py --directory "$context"
           echo "CLOUDRIFT_VERSION=$version" >> "$GITHUB_ENV"
           echo "COMPOSE_FILE=$context/docker-compose.yml" >> "$GITHUB_ENV"
+      - name: Verify matching Debian FFmpeg source inputs
+        run: python tools/debian_ffmpeg.py fetch-source "$RUNNER_TEMP/cloudrift-ffmpeg-source"
       - name: Build clean Linux amd64 image
         run: docker compose build
       - name: Verify fresh container startup
@@ -79,7 +81,7 @@ jobs:
         shell: bash
         if: github.event_name != 'pull_request'
         run: |
-          if ! python tools/verify_ffmpeg_source.py; then
+          if ! python tools/verify_ffmpeg_source.py --runtime debian; then
             echo "::warning::Skipping image artifact because the matching FFmpeg source has not been verified"
             exit 0
           fi

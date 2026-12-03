@@ -50,4 +50,4 @@ Python 依赖及中间层保存在 `.comet/package/`，交付产物位于 `dist/
 
 `.github/workflows/publish-image.yml` 是固定校验 v1.3.6 发行镜像的历史发布流程，会推送 1.3.6 和 `latest`；它不适用于发布 1.4.0，不应以此流程发布当前源码。
 
-FFmpeg 与驱动的来源和许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。公开源码包不包含这些缓存二进制，不声明可以离线构建。测试构建不代表可以分发镜像。分发前必须提供与固定 FFmpeg 二进制相符的[对应源码包](../licenses/ffmpeg/SOURCE.md)，并通过 `python tools/verify_ffmpeg_source.py --source <源码包>`。未通过时 CI 不导出镜像，源码产物不受影响。打包工具不会自动上传镜像、发布 Release 或修改 NAS。
+FFmpeg 与驱动的来源和许可见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。公开源码包不包含这些缓存二进制，不声明可以离线构建。测试构建不代表可以分发镜像。用 `python tools/debian_ffmpeg.py fetch-source <空目录>` 核对固定 Debian 二进制的[对应源码与构建记录](../licenses/ffmpeg/SOURCE.md)。公开镜像还须通过与所用运行时匹配的来源门禁，目前 `python tools/verify_ffmpeg_source.py --runtime debian` 会明确阻止公开导出。未通过时 CI 不导出镜像，源码产物不受影响。打包工具不会自动上传镜像、发布 Release 或修改 NAS。

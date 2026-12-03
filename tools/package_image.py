@@ -45,6 +45,7 @@ PUBLIC_SOURCE_FILES = (
     "vendor/TikTokDownloader/PATCHES.md",
     "tools/package_image.py", "tools/prepare_ffmpeg.py", "tools/build_vaapi.sh",
     "tools/check_release_privacy.py", "tools/rotate_data_key.py", "tools/verify_ffmpeg_source.py",
+    "tools/debian_ffmpeg.py", "tools/ffmpeg/debian-lock.json",
     "tools/ffmpeg/source-manifest.json", "tools/ffmpeg/.gitkeep", "tools/vaapi/.gitkeep", "tools/wheels/.gitkeep",
     "vendor/TikTokDownloader/license", "vendor/TikTokDownloader/README.md",
     "vendor/TikTokDownloader/README_EN.md", "vendor/TikTokDownloader/requirements.txt",

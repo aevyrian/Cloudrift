@@ -37,7 +37,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--runtime", choices=("btbn", "debian"), default="btbn")
     args = parser.parse_args()
+    if args.runtime == "debian":
+        print("Debian FFmpeg inputs are recorded; complete image dependency source review is pending", file=sys.stderr)
+        return 1
     try:
         verify_source(args.manifest, args.source)
     except (OSError, json.JSONDecodeError):

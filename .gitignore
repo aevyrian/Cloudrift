@@ -35,3 +35,4 @@ tools/ffmpeg/*
 tools/vaapi/*
 !tools/vaapi/.gitkeep
 !tools/ffmpeg/source-manifest.json
+!tools/ffmpeg/debian-lock.json

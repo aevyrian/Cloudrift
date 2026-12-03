@@ -18,7 +18,7 @@ Cloudrift 由 aevyrian 维护，应用代码依根目录 [LICENSE](LICENSE) 提�
 
 ## FFmpeg
 
-Docker 构建使用固定摘要校验的 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) GPL 构建，具体版本、下载地址和 SHA256 见 `tools/prepare_ffmpeg.py`。下载包中的 `LICENSE.txt` 随运行时保留；FFmpeg 源码及许可说明见 [FFmpeg](https://ffmpeg.org/legal.html)。公开源码包不包含 FFmpeg 二进制归档。固定二进制的[对应源码追溯和待核验状态](licenses/ffmpeg/SOURCE.md)另行记录；尚未核验完整对应源码包。
+新 Linux amd64 镜像使用 [Debian Bookworm FFmpeg](https://packages.debian.org/source/bookworm/ffmpeg)，保留 FFmpeg 与 Debian 软件包随附的许可证及署名信息。历史 BtbN 构建不变。当前构建的二进制、源码、构建记录和分发状态见 [FFmpeg 来源说明](licenses/ffmpeg/SOURCE.md)。公开源码包不包含 FFmpeg 二进制归档。
 
 ## Intel VAAPI
 
