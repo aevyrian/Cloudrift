@@ -3,45 +3,35 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from curl_cffi.requests import Headers
+
 from app.comment_assets import download_asset
 from app.comments import CommentService
+from app.net_guard import EgressGateway, GuardedResponse
 from app.store import Store
 from test_comment_fixtures import setup_comment_accounts
 from test_comments_service import FakeCore
 from test_comments_store import WORK, item
 
 
-class _Response:
-    status_code = 200
-    headers = {'content-type': 'image/png'}
-
-
-class _Session:
-    def __init__(self, **kwargs):
-        pass
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        pass
-
-    async def request(self, method, url, **kwargs):
-        content = b'\x89PNG\r\n\x1a\ncontent'
-        assert kwargs['content_callback'](content) == len(content)
-        return _Response()
+def _asset_gateway():
+    @asynccontextmanager
+    async def transport(hop):
+        yield GuardedResponse(200, Headers({'content-type': 'image/png'}), hop.target.url, b'\x89PNG\r\n\x1a\ncontent')
+    return EgressGateway(transport=transport, resolver=lambda *_: ['1.1.1.1'])
 
 
 class CommentPerformanceTests(unittest.IsolatedAsyncioTestCase):
     async def test_comment_step_does_not_block_event_loop_on_database_wait(self):
         class SlowStore:
-            def setting(self, key, default=None):
+            def comment_claim(self):
                 time.sleep(.25)
-                return True
+                return None
         service = CommentService(SlowStore(), None)
         task = asyncio.create_task(service.step())
         await asyncio.sleep(.05)
@@ -102,8 +92,8 @@ class CommentPerformanceTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(store.comment_page(WORK)['items'][0]['attachments'][0]['status'], 'pending')
 
     async def test_image_fsync_does_not_block_event_loop(self):
-        with tempfile.TemporaryDirectory() as root, patch('app.comment_assets._validated_target', new=AsyncMock(return_value=('p1.douyinpic.com', '1.1.1.1'))), patch('app.comment_assets.AsyncSession', _Session), patch('app.comment_assets.os.fsync', side_effect=lambda fd: time.sleep(.25)):
-            task = asyncio.create_task(download_asset('https://p1.douyinpic.com/a', Path(root), 100))
+        with tempfile.TemporaryDirectory() as root, patch('app.comment_assets.os.fsync', side_effect=lambda fd: time.sleep(.25)):
+            task = asyncio.create_task(download_asset('https://p1.douyinpic.com/a', Path(root), 100, gateway=_asset_gateway()))
             await asyncio.sleep(.05)
             self.assertFalse(task.done(), 'image fsync blocked the event loop')
             result = await task
@@ -123,7 +113,8 @@ class CommentPerformanceTests(unittest.IsolatedAsyncioTestCase):
             assets = [{'kind': 'image', 'source_url': 'https://p1.douyinpic.com/a', 'status': 'pending', 'error': ''}]
             store.comment_commit_page(WORK, job['token'], [item('111', attachments=assets)],
                                       {'cursor': 1, 'root_done': True, 'replies': []}, 1, 0)
-            with patch('app.comment_assets._validated_target', new=AsyncMock(return_value=('p1.douyinpic.com', '1.1.1.1'))), patch('app.comment_assets.AsyncSession', _Session), patch('app.comment_assets.os.fsync', side_effect=slow_fsync):
+            service.core.egress_gateway = _asset_gateway()
+            with patch('app.comment_assets.os.fsync', side_effect=slow_fsync):
                 task = asyncio.create_task(service.step())
                 try:
                     self.assertTrue(await asyncio.to_thread(started.wait, 2))
@@ -142,8 +133,8 @@ class CommentPerformanceTests(unittest.IsolatedAsyncioTestCase):
         def slow_fsync(fd):
             started.set()
             release.wait(1)
-        with tempfile.TemporaryDirectory() as root, patch('app.comment_assets._validated_target', new=AsyncMock(return_value=('p1.douyinpic.com', '1.1.1.1'))), patch('app.comment_assets.AsyncSession', _Session), patch('app.comment_assets.os.fsync', side_effect=slow_fsync):
-            task = asyncio.create_task(download_asset('https://p1.douyinpic.com/a', Path(root), 100))
+        with tempfile.TemporaryDirectory() as root, patch('app.comment_assets.os.fsync', side_effect=slow_fsync):
+            task = asyncio.create_task(download_asset('https://p1.douyinpic.com/a', Path(root), 100, gateway=_asset_gateway()))
             watchdog = threading.Timer(.5, release.set)
             watchdog.start()
             try:

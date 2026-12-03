@@ -24,6 +24,7 @@ class Requester:
         headers: dict[str, str],
         impersonate: str = IMPERSONATE,
     ):
+        self.embedded = getattr(params, "embedded", False)
         self.client = client
         self.headers = headers
         self.impersonate = impersonate
@@ -31,11 +32,16 @@ class Requester:
         self.max_retry = params.max_retry
         self.timeout = params.timeout
 
+    def require_standalone(self):
+        if self.embedded:
+            raise DownloaderError("Raw link resolution is disabled in embedded mode")
+
     async def run(
         self,
         text: str,
         proxy: str = None,
     ) -> str:
+        self.require_standalone()
         urls = self.URL.finditer(text)
         if not urls:
             return ""
@@ -59,7 +65,7 @@ class Requester:
         content="url",
         proxy: str = None,
     ):
-        self.log.info(f"URL: {url}", False)
+        self.require_standalone()
         match bool(proxy):
             # case True, True:
             #     response = self.request_url_head_proxy(
@@ -77,11 +83,7 @@ class Requester:
                 response = await self.request_url_get(url)
             case _:
                 raise DownloaderError
-        self.log.info(f"Response URL: {response.url}", False)
-        self.log.info(f"Response Code: {response.status_code}", False)
-        # 记录请求体数据会导致日志文件体积过大，仅在必要时记录
-        # self.log.info(f"Response Content: {response.content}", False)
-        self.log.info(f"Response Headers: {dict(response.headers)}", False)
+        self.log.info(f"Share GET HTTP {response.status_code}", False)
         if metadata_delay.get() is not None and response.status_code == 429:
             raise RequestBlocked("分享链接请求触发限流（HTTP 429）")
         match content:
@@ -102,6 +104,7 @@ class Requester:
         self,
         url: str,
     ):
+        self.require_standalone()
         return await self.client.head(
             url,
             headers=self.headers,
@@ -112,6 +115,7 @@ class Requester:
         url: str,
         proxy: str,
     ):
+        self.require_standalone()
         return head(
             url,
             headers=self.headers,
@@ -126,6 +130,7 @@ class Requester:
         self,
         url: str,
     ):
+        self.require_standalone()
         response = await self.client.get(
             url,
             headers=self.headers,
@@ -138,6 +143,7 @@ class Requester:
         url: str,
         proxy: str,
     ):
+        self.require_standalone()
         response = get(
             url,
             headers=self.headers,

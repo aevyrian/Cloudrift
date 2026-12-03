@@ -11,6 +11,8 @@
 # 感谢原作者 Evil0ctal 的开源贡献。
 # Apache License 2.0: `https://github.com/Evil0ctal/Douyin_TikTok_Download_API/blob/main/LICENSE`
 # 协议副本: licenses/Apache-2.0
+# 上游署名与 NOTICE: licenses/NOTICE-evil0ctal.txt
+# Cloudrift 修改说明: 补充再分发归属声明，未改变本次补注前的函数实现。
 # ============================================================
 
 from random import Random

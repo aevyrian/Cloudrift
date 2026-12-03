@@ -26,8 +26,8 @@ class RecordedDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / 'DouK-Downloader.db'
-            ids = [str(7431234567890123000 + i) for i in range(1001)]
-            saved = {ids[0], ids[-1], '7431234567890999999'}
+            ids = [str(7000000000000000005 + i) for i in range(1001)]
+            saved = {ids[0], ids[-1], str(int(ids[-1]) + 1)}
             with sqlite3.connect(path) as db:
                 db.execute('CREATE TABLE download_data(ID TEXT PRIMARY KEY)')
                 db.executemany('INSERT INTO download_data VALUES (?)', [(work_id,) for work_id in saved])
@@ -120,6 +120,26 @@ class LegacyTests(unittest.TestCase):
         self.assertEqual(next(w for w in items if w['type']=='实况')['files'][-1].rsplit('.',1)[1], 'jpeg')
         self.assertEqual(before, {p.name:(p.stat().st_size,p.stat().st_mtime_ns,p.stat().st_mode) for p in self.author.iterdir()})
 
+    def test_collection_directories_do_not_assign_collector_identity(self):
+        for category in ('喜欢作品', '收藏作品', '喜欢', '收藏'):
+            for directory in (f'UID999_收藏者_{category}', category):
+                folder = self.source / directory
+                folder.mkdir()
+                (folder / '2025-12-01 12.30.00-视频-实际作者-标题.mp4').write_bytes(b'legacy')
+        LegacyIndex(self.store, self.source).scan()
+        items = self.store.library()['items']
+        self.assertEqual(len(items), 8)
+        self.assertEqual({item['author'] for item in items}, {'实际作者'})
+        self.assertEqual({item['author_id'] for item in items}, {''})
+        self.assertEqual(self.store.legacy_matches('999', '2025-12-01T12:30:00', '视频'), [])
+        # Existing databases may still carry collector IDs written by the previous importer.
+        for name in ('2025-12-01 12.30.00-视频-实际作者-标题.mp4', '无法识别日期.mp4'):
+            self.store.save_work({'id': f'legacy-old-{name}', 'uid': '999', 'nickname': '收藏者',
+                                  'type': '视频', 'create_time': '2025-12-01T12:30:00'},
+                                 [f'UID999_收藏者_喜欢作品/{name}'])
+        self.assertEqual(self.store.legacy_matches('999', '2025-12-01T12:30:00', '视频'), [])
+        self.assertFalse(self.store.legacy_unidentified('999'))
+
     def test_rescan_deduplicates_skips_cache_and_only_prunes_after_success(self):
         path = self.file('2025-12-01 12.30.00-视频-A-B-海边.mp4')
         self.file('2025-12-02 12.30.00-视频-A-B-空文件.mp4', b'')
@@ -141,11 +161,12 @@ class LegacyTests(unittest.TestCase):
         self.assertEqual(self.store.stats()['works'], 1)
 
     def test_legacy_media_range_auth_and_escape_boundary(self):
+        self.store.security_store.complete_setup('test-admin-key_V9!7')
         original = self.file('2025-12-01 12.30.00-视频-A-B-海边.mp4')
         index = LegacyIndex(self.store, self.source);index.scan()
         work = self.store.library()['items'][0]
-        app = make_app(self.root/'data',self.root/'media',token='test-admin-key',core=FakeCore(self.root/'media'),legacy_dir=self.source)
-        headers = {'Authorization':'Bearer test-admin-key'}
+        app = make_app(self.root/'data',self.root/'media',token='test-admin-key_V9!7',core=FakeCore(self.root/'media'),legacy_dir=self.source)
+        headers = {'Authorization':'Bearer test-admin-key_V9!7'}
         with TestClient(app) as client:
             self.assertEqual(client.get('/api/legacy').status_code,401)
             self.assertEqual(client.get(f"/api/media/{work['id']}/0").status_code,401)
@@ -188,18 +209,18 @@ class LegacyTests(unittest.TestCase):
             release.wait(5)
             yield from directory_works(*args)
         with patch('app.legacy.directory_works',slow):
-            app = make_app(self.root/'data',self.root/'media',token='test-admin-key',core=FakeCore(self.root/'media'),legacy_dir=self.source)
+            app = make_app(self.root/'data',self.root/'media',token='test-admin-key_V9!7',core=FakeCore(self.root/'media'),legacy_dir=self.source)
             with TestClient(app) as client:
                 try:
                     self.assertTrue(entered.wait(2))
                     self.assertTrue(client.get('/health').json()['worker_alive'])
-                    headers={'Authorization':'Bearer test-admin-key'}
+                    headers={'Authorization':'Bearer test-admin-key_V9!7'}
                     job=client.post('/api/tasks',headers=headers,json={'link':WORK_ID}).json()
                     for _ in range(30):
-                        if app.state.store.task(job['id'])['status']=='failed':
+                        if app.state.store.task(job['id'])['retry_at']:
                             break
                         time.sleep(.05)
-                    self.assertEqual(app.state.store.task(job['id'])['status'],'failed')
+                    self.assertEqual(app.state.store.task(job['id'])['display_bucket'],'scheduled')
                     self.assertIn('扫描尚未完成',app.state.store.task(job['id'])['message'])
                     self.assertEqual(app.state.service.core.download_calls,0)
                     self.assertTrue(client.get('/health').json()['worker_alive'])
@@ -247,7 +268,7 @@ class LegacyDedupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first['status'],'completed')
         local_id=self.store.work(WORK_ID)['id']
         self.store.link_work(WORK_ID,local_id)
-        self.item['id']='7431234567890123457'
+        self.item['id']='7000000000000000008'
         second=self.store.create_task(self.item['id'],'detail',accept_quality=True)
         await self.service.process_one()
         self.assertEqual(self.store.task(second['id'])['status'],'completed')
@@ -261,7 +282,7 @@ class LegacyDedupTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_conflicting_aliases_download_separately_without_rewriting_old_rows(self):
         original=self.original(); LegacyIndex(self.store,self.media).scan()
         local_id=self.store.library()['items'][0]['id']
-        aliases=[(WORK_ID,local_id),('7431234567890123457',local_id)]
+        aliases=[(WORK_ID,local_id),('7000000000000000008',local_id)]
         with self.store.connect() as db:
             db.executemany('INSERT INTO work_aliases VALUES (?,?)',aliases)
         for work_id,_ in aliases:
@@ -287,7 +308,7 @@ class LegacyDedupTests(unittest.IsolatedAsyncioTestCase):
         with self.store.connect() as db:
             db.execute('INSERT INTO work_aliases VALUES (?,?)',(WORK_ID,local_id))
         job=await self.run_job()
-        self.assertEqual(job['status'],'failed')
+        self.assertEqual(job['display_bucket'],'scheduled')
         self.assertIn('无法识别时间',job['message'])
         with self.store.connect() as db:
             self.assertEqual([tuple(row) for row in db.execute('SELECT id,work_id FROM work_aliases')],[(WORK_ID,local_id)])
@@ -304,7 +325,7 @@ class LegacyDedupTests(unittest.IsolatedAsyncioTestCase):
             db.execute('INSERT INTO work_aliases VALUES (?,?)',(WORK_ID,local_id))
         self.item['uid']='different-author'
         job=await self.run_job()
-        self.assertEqual(job['status'],'failed')
+        self.assertEqual(job['display_bucket'],'scheduled')
         self.assertIn('无法识别时间',job['message'])
         self.assertEqual(self.core.download_calls,0)
         self.assertEqual(original.read_bytes(),b'original')
@@ -322,7 +343,7 @@ class LegacyDedupTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(created=created):
                 self.item['create_time']=created
                 job=await self.run_job()
-                self.assertEqual(job['status'],'failed')
+                self.assertEqual(job['display_bucket'],'scheduled')
                 self.assertIn('无法识别时间',job['message'])
                 self.assertIsNone(self.store.work(WORK_ID))
         self.assertEqual(self.core.download_calls,0)
@@ -408,7 +429,7 @@ class LegacyDedupTests(unittest.IsolatedAsyncioTestCase):
         (self.author/'日期错误-图集-旧名字-描述_1.jpeg').write_bytes(b'unknown')
         LegacyIndex(self.store,self.media).scan()
         job=await self.run_job()
-        self.assertEqual(job['status'],'failed')
+        self.assertEqual(job['display_bucket'],'scheduled')
         self.assertIn('无法识别时间',job['message'])
         self.assertEqual(self.core.download_calls,0)
 

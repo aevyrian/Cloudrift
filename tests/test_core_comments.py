@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from app.core import Core
+from app.net_guard import EgressPurpose
 
 WORK = '1234567890123456789'
 ROOT = '1234567890123456788'
@@ -26,12 +27,13 @@ class CoreCommentTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(wait_patch.stop)
         logger = SimpleNamespace(info=lambda *a, **kw: None, error=lambda *a, **kw: None,
                                  warning=lambda *a, **kw: None)
-        self.client = SimpleNamespace(get=AsyncMock())
+        self.gateway = SimpleNamespace(request=AsyncMock())
+        self.client = SimpleNamespace(get=AsyncMock(side_effect=AssertionError("direct network disabled")))
         params = SimpleNamespace(headers={'Cookie': 'sessionid=private', 'Referer': 'https://www.douyin.com/'},
                                  logger=logger, console=logger, douyin_params=DouYinParams(), max_retry=0,
                                  max_pages=10, timeout=5, client=self.client, impersonate=IMPERSONATE,
                                  user_agent=USERAGENT)
-        self.core = Core(source, '.', '.')
+        self.core = Core(source, '.', '.', egress_gateway=self.gateway)
         self.core.ready = True
         self.core.app = SimpleNamespace(parameter=params)
         self.payload = {'status_code': 0, 'comments': [], 'cursor': 0, 'has_more': 0}
@@ -42,7 +44,7 @@ class CoreCommentTests(unittest.IsolatedAsyncioTestCase):
             return self.payload
 
         self.response = SimpleNamespace(status_code=200, content=b'json', text='{}', json=json_body, headers={})
-        self.client.get.return_value = self.response
+        self.gateway.request.return_value = self.response
 
     def comment(self, cid=ROOT, **extra):
         item = {'cid': cid, 'text': 'hello', 'create_time': 1700000000, 'digg_count': 4,
@@ -64,12 +66,15 @@ class CoreCommentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((item['id'], item['root_id'], item['nickname'], item['reply_count']), (ROOT, '', 'Alice', 2))
         self.assertEqual([a['kind'] for a in item['attachments']], ['image', 'image', 'sticker'])
         self.assertEqual([a['status'] for a in item['attachments']], ['pending'] * 3)
-        self.client.get.assert_awaited_once()
-        args, kwargs = self.client.get.await_args
-        self.assertEqual(urlsplit(args[0]).path, '/aweme/v1/web/comment/list/')
-        self.assertEqual(parse_qs(urlsplit(args[0]).query)['aweme_id'], [WORK])
+        self.gateway.request.assert_awaited_once()
+        args, kwargs = self.gateway.request.await_args
+        self.assertEqual(urlsplit(args[2]).path, '/aweme/v1/web/comment/list/')
+        self.assertEqual(parse_qs(kwargs['params'])['aweme_id'], [WORK])
         self.assertEqual(kwargs['headers']['Cookie'], 'sessionid=private')
-        self.assertFalse(kwargs['allow_redirects'])
+        self.assertEqual(args[:2], (EgressPurpose.METADATA, 'GET'))
+        self.assertTrue(kwargs['allow_cookies'])
+        self.assertEqual(kwargs['max_redirects'], 0)
+        self.client.get.assert_not_awaited()
         self.assertLessEqual(kwargs['timeout'], 15)
         self.wait.assert_not_awaited()
 
@@ -80,9 +85,9 @@ class CoreCommentTests(unittest.IsolatedAsyncioTestCase):
         item = result['items'][0]
         self.assertEqual((item['id'], item['root_id'], item['reply_to_id'], item['reply_to_user']),
                          (REPLY, ROOT, ROOT, 'Bob'))
-        args, _ = self.client.get.await_args
-        self.assertEqual(urlsplit(args[0]).path, '/aweme/v1/web/comment/list/reply/')
-        self.assertEqual(parse_qs(urlsplit(args[0]).query)['comment_id'], [ROOT])
+        args, kwargs = self.gateway.request.await_args
+        self.assertEqual(urlsplit(args[2]).path, '/aweme/v1/web/comment/list/reply/')
+        self.assertEqual(parse_qs(kwargs['params'])['comment_id'], [ROOT])
 
     async def test_reply_target_uid_is_retained_when_supplied(self):
         self.payload = {'status_code': 0, 'comments': [self.comment(REPLY,
@@ -137,7 +142,7 @@ class CoreCommentTests(unittest.IsolatedAsyncioTestCase):
         self.response.text = '请完成验证'
         with self.assertRaises(CommentBlocked):
             await self.core.comment_page(WORK)
-        self.client.get.side_effect = RuntimeError('private transport URL')
+        self.gateway.request.side_effect = RuntimeError('private transport URL')
         with self.assertRaises(RuntimeError) as raised:
             await self.core.comment_page(WORK)
         self.assertNotIn('private', str(raised.exception))
@@ -146,14 +151,14 @@ class CoreCommentTests(unittest.IsolatedAsyncioTestCase):
         for work, cursor, root in [('legacy-x', 0, None), (WORK, -1, None), (WORK, True, None), (WORK, 0, '../x')]:
             with self.assertRaises((ValueError, RuntimeError)):
                 await self.core.comment_page(work, cursor, root)
-        self.client.get.assert_not_awaited()
+        self.gateway.request.assert_not_awaited()
 
     async def test_missing_cookie_stops_without_contacting_platform(self):
         from app.core import CommentBlocked
         self.core.app.parameter.headers.pop('Cookie')
         with self.assertRaises(CommentBlocked):
             await self.core.comment_page(WORK)
-        self.client.get.assert_not_awaited()
+        self.gateway.request.assert_not_awaited()
 
 
 if __name__ == '__main__':

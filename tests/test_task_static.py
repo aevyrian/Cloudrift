@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 import unittest
 from html.parser import HTMLParser
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
+from app import main as cloudrift_main
 from app.main import make_app
 
 
@@ -23,10 +25,17 @@ class Assets(HTMLParser):
 
 
 class TaskStaticTests(unittest.TestCase):
-    def test_index_task_assets_are_served_without_starting_worker(self):
+    def test_legacy_index_task_assets_are_served_without_starting_worker(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'APP_TOKEN': '', 'APP_LEGACY': ''}):
             root = Path(folder)
-            app = make_app(root / 'data', root / 'media', core=SimpleNamespace(ready=True, error=''))
+            # Reproduce the legacy fallback regardless of an existing Vite build.
+            base = root / "fixture" / "app"
+            static = base / "static"
+            static.mkdir(parents=True)
+            for name in ("index.html", "task-view.css", "task-view.js"):
+                shutil.copyfile(cloudrift_main.BASE / "static" / name, static / name)
+            with patch.object(cloudrift_main, "BASE", base):
+                app = make_app(root / 'data', root / 'media', core=SimpleNamespace(ready=True, error=''))
             client = TestClient(app)  # No lifespan context: the download worker never starts.
             try:
                 index = client.get('/')

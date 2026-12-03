@@ -1,0 +1,14 @@
+Douyin_TikTok_Download_API
+Copyright 2021-2026 Evil0ctal and contributors
+
+Licensed under the Apache License, Version 2.0. The full text is in the
+LICENSE file next to this one.
+
+https://github.com/Evil0ctal/Douyin_TikTok_Download_API
+
+Cloudrift distribution note
+The upstream NOTICE above applies to the adapted signing and SM3 files listed
+in THIRD_PARTY_NOTICES.md. The Apache-2.0 license accompanies this NOTICE in
+licenses/Apache-2.0. The adaptations in the vendored DouK-Downloader copy are
+identified in their file headers. This notice does not change the licenses of
+the surrounding Cloudrift or TikTokDownloader code.

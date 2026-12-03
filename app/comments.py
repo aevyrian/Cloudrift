@@ -1,11 +1,14 @@
 import asyncio
 import copy
 import hmac
+import inspect
+import sqlite3
 import time
 
 from .blocking import run_blocking
 from .core import CommentBlocked
 from .comment_accounts import AccountError, cookie_fingerprint
+from .disk_guard import DiskGuard, DiskLowError
 
 
 def advance_checkpoint(checkpoint, page, root_id):
@@ -29,9 +32,10 @@ def advance_checkpoint(checkpoint, page, root_id):
 
 
 class CommentService:
-    def __init__(self, store, core):
+    def __init__(self, store, core, *, disk_guard=None, leases=None):
         self.store = store
         self.core = core
+        self.disk_guard, self.leases = disk_guard, leases
 
     def queue(self, work_id, action='save', account_role=None, allow_primary=False):
         self.store.comment_queue(work_id, action, account_role=account_role, allow_primary=allow_primary)
@@ -63,9 +67,6 @@ class CommentService:
 
     def _prepare_step(self):
         now = time.time()
-        if (self.store.setting('comment_queue_paused', False)
-                or now < self.store.setting('queue_resume_at', 0) or self.store.comment_media_busy()):
-            return False, None
         job = self.store.comment_claim()
         if not job:
             return False, None
@@ -128,35 +129,64 @@ class CommentService:
         else:
             self.store.comment_end(job['work_id'], job['token'], 'failed', '读取评论失败，已保存内容保留，可稍后重试')
 
-    async def step(self):
-        completed, work = await run_blocking(self._prepare_step)
+    async def _database(self, action, *args):
+        try:
+            return await run_blocking(action, *args)
+        except sqlite3.Error as exc:
+            if not DiskGuard.is_enospc(exc):
+                raise
+            if self.disk_guard is not None:
+                self.disk_guard.record_write_space_error('data', exc)
+            raise DiskLowError('data', 'write_enospc', None, 0) from exc
+
+    async def step(self, *, heartbeat=None):
+        try:
+            return await self._step(heartbeat)
+        except DiskLowError:
+            return False
+
+    async def _step(self, heartbeat):
+        completed, work = await self._database(self._prepare_step)
         if work is None:
             return completed
         kind, job, *args = work
         work_id, token = job['work_id'], job['token']
-        if not await run_blocking(self._still_eligible, job):
+        if not await self._database(self._still_eligible, job):
             return False
         if kind == 'asset':
             asset, remaining = args
             from .comment_assets import AssetLimit, AssetStorageError, download_asset
             started = time.monotonic()
             try:
-                result = await asyncio.wait_for(download_asset(asset['source_url'], self.store.root, remaining), timeout=15)
-                await run_blocking(self.store.comment_commit_asset, work_id, token, asset['id'], result, time.monotonic() - started)
+                parameters = inspect.signature(download_asset).parameters
+                options = {name: value for name, value in
+                           (('disk_guard', self.disk_guard), ('leases', self.leases)) if value is not None and name in parameters}
+                result = await asyncio.wait_for(download_asset(asset['source_url'], self.store.root, remaining,
+                                                               gateway=getattr(self.core, 'egress_gateway', None), **options),
+                                                timeout=15)
+                await self._database(self.store.comment_commit_asset, work_id, token, asset['id'], result, time.monotonic() - started)
+            except DiskLowError:
+                raise
             except AssetLimit:
-                await run_blocking(self.store.comment_end, work_id, token, 'stopped', '本次图片额度已用完，可继续保存')
+                await self._database(self.store.comment_end, work_id, token, 'stopped', '本次图片额度已用完，可继续保存')
             except AssetStorageError:
-                await run_blocking(self.store.comment_end, work_id, token, 'failed', '本地存储不可用，请检查空间后重试')
+                await self._database(self.store.comment_end, work_id, token, 'failed', '本地存储不可用，请检查空间后重试')
             except Exception:
-                await run_blocking(self.store.comment_commit_asset, work_id, token, asset['id'], {}, time.monotonic() - started, '图片保存失败，可稍后重试')
+                await self._database(self.store.comment_commit_asset, work_id, token, asset['id'], {}, time.monotonic() - started, '图片保存失败，可稍后重试')
+            if heartbeat:
+                heartbeat(progress=True)
             return True
         checkpoint, root_id, cursor = args
         started = time.monotonic()
         try:
             page = await asyncio.wait_for(self.core.comment_page(work_id, cursor=cursor, root_id=root_id), timeout=15)
-            await run_blocking(self._commit_page, job, checkpoint, root_id, cursor, page, started)
+            await self._database(self._commit_page, job, checkpoint, root_id, cursor, page, started)
+            if heartbeat:
+                heartbeat(progress=True)
+        except DiskLowError:
+            raise
         except CommentBlocked:
-            await run_blocking(self._failed_page, job, True)
+            await self._database(self._failed_page, job, True)
         except Exception:
-            await run_blocking(self._failed_page, job, False)
+            await self._database(self._failed_page, job, False)
         return True

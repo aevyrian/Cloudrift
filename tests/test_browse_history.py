@@ -16,7 +16,7 @@ async def no_lifespan(app):
     yield
 
 
-def event(work_id='7431234567890123456', viewed_at=None):
+def event(work_id='7000000000000000007', viewed_at=None):
     return {'event_id': str(uuid4()), 'work_id': work_id,
             'url': f'https://www.douyin.com/video/{work_id}', 'title': '测试作品',
             'author_name': '测试作者', 'author_url': 'https://www.douyin.com/user/valid_user',
@@ -28,12 +28,12 @@ class BrowseHistoryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.app = make_app(root / 'data', root / 'media', token='test-admin-key')
+        self.app = make_app(root / 'data', root / 'media', token='test-admin-key_V9!7')
         self.app.router.lifespan_context = no_lifespan
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        self.auth = {'Authorization': 'Bearer test-admin-key'}
+        self.auth = {'Authorization': 'Bearer test-admin-key_V9!7'}
 
     def test_events_persist_retry_idempotently_and_do_not_create_downloads(self):
         item = event()
@@ -53,7 +53,7 @@ class BrowseHistoryTests(unittest.TestCase):
 
     def test_cursor_pagination_is_stable_for_identical_timestamps(self):
         stamp = '2025-01-01T00:00:00.000Z'
-        items = [event(str(7431234567890123400 + n), stamp) for n in range(5)]
+        items = [event(str(7000000000000000006 + n), stamp) for n in range(5)]
         self.assertEqual(self.client.post('/api/browse-history', headers=self.auth, json={'items': items}).status_code, 200)
         got, cursor = [], None
         while True:
@@ -73,14 +73,14 @@ class BrowseHistoryTests(unittest.TestCase):
     def test_adds_history_table_without_changing_existing_data(self):
         store = self.app.state.store
         store.set_setting('cookie', 'sessionid=test-private')
-        store.save_work({'id': '7431234567890123456', 'nickname': '原作者'}, ['v.mp4'])
-        task = store.create_task('7431234567890123456', 'detail')
+        store.save_work({'id': '7000000000000000007', 'nickname': '原作者'}, ['v.mp4'])
+        task = store.create_task('7000000000000000007', 'detail')
         author = store.save_author('original', 'https://www.douyin.com/user/valid_user')
         with store.connect() as db:
             db.execute('DROP TABLE browse_history')
         upgraded = Store(store.root)
         self.assertEqual(upgraded.setting('cookie'), 'sessionid=test-private')
-        self.assertEqual(upgraded.work('7431234567890123456')['author'], '原作者')
+        self.assertEqual(upgraded.work('7000000000000000007')['author'], '原作者')
         self.assertEqual(upgraded.task(task['id'])['status'], 'queued')
         self.assertEqual(upgraded.author(author['id'])['url'], author['url'])
         self.assertEqual(upgraded.browse_history(50)['total'], 0)
@@ -96,7 +96,7 @@ class BrowseHistoryTests(unittest.TestCase):
         saved = self.client.get('/api/browse-history', headers=self.auth).json()['items'][0]
         self.assertEqual((saved['title'], saved['author_name'], saved['author_url'], saved['metadata_revision']),
                          ('新标题', '新作者', newest['author_url'], 3))
-        for changed in ({'work_id': '7431234567890123457', 'url': 'https://www.douyin.com/video/7431234567890123457'},
+        for changed in ({'work_id': '7000000000000000008', 'url': 'https://www.douyin.com/video/7000000000000000008'},
                         {'url': original['url'].replace('/video/', '/note/')},
                         {'viewed_at': '2025-01-01T00:00:00.000Z'}):
             with self.subTest(changed=changed):
@@ -129,7 +129,7 @@ class BrowseHistoryTests(unittest.TestCase):
             {'event_id': 'not-a-uuid'}, {'work_id': '123'}, {'work_id': '１２３４５６７８９０１２３４５６７８９'},
             {'url': 'https://evil.example/video/' + good['work_id']},
             {'url': good['url'] + '?sessionid=secret'},
-            {'url': 'https://www.douyin.com/video/7431234567890123457'},
+            {'url': 'https://www.douyin.com/video/7000000000000000008'},
             {'author_url': 'https://www.douyin.com/user/valid_user?token=secret'},
             {'author_url': 'https://www.douyin.com.evil.example/user/valid_user'},
             {'title': 'x' * 501}, {'author_name': 'x' * 101},

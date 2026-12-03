@@ -1,4 +1,7 @@
+import sqlite3
 import tempfile
+from contextlib import contextmanager
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -10,9 +13,9 @@ class TaskSummaryTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
-        self.app = make_app(root / 'data', root / 'media', token='test-key')
+        self.app = make_app(root / 'data', root / 'media', token='test-key_V9!7')
         self.client = TestClient(self.app)
-        self.auth = {'Authorization': 'Bearer test-key'}
+        self.auth = {'Authorization': 'Bearer test-key_V9!7'}
         self.store = self.app.state.store
         self.task = self.store.create_task('https://www.douyin.com/user/test', 'author')
         self.preview = [dict(id=str(i), desc='长描述' * 500, nickname=f'作者{i}', type='视频', width=1080, height=1920, secret='hidden') for i in range(25)]
@@ -36,6 +39,23 @@ class TaskSummaryTests(unittest.TestCase):
         self.assertNotIn('secret', str(small))
         self.assertNotIn('preview_nicknames', full_task)
 
+    def test_summary_never_selects_the_full_preview_column(self):
+        connect = self.store.connect
+
+        @contextmanager
+        def no_full_preview(**kwargs):
+            with connect(**kwargs) as db:
+                db.set_authorizer(lambda action, table, column, *_: sqlite3.SQLITE_DENY
+                                  if action == sqlite3.SQLITE_READ and table == 'tasks' and column == 'preview'
+                                  else sqlite3.SQLITE_OK)
+                yield db
+
+        expected = self.client.get('/api/tasks?summary=true', headers=self.auth).json()
+        with patch.object(self.store, 'connect', no_full_preview):
+            response = self.client.get('/api/tasks?summary=true', headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), expected)
+
     def test_full_detail_requires_auth_and_retains_public_preview_contract(self):
         url = '/api/tasks/' + self.task['id']
         self.assertEqual(self.client.get(url).status_code, 401)
@@ -48,7 +68,7 @@ class TaskSummaryTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/tasks/not-found', headers=self.auth).status_code, 404)
 
     def test_summary_preserves_empty_preview_missing_fields_and_nickname_order(self):
-        blank = self.store.create_task('7431234567890123457', 'detail')
+        blank = self.store.create_task('7000000000000000008', 'detail')
         self.store.update_task(self.task['id'], preview=[{'desc': '标题', 'nickname': None}, {'nickname': '同名'}, {'nickname': '同名'}, {'nickname': '末尾'}])
         results = {task['id']: task for task in self.client.get('/api/tasks?summary=true', headers=self.auth).json()}
         self.assertEqual(results[blank['id']]['preview'], [])

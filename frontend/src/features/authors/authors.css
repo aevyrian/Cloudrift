@@ -1,0 +1,17 @@
+
+.b-author-profile { display: flex; align-items: center; gap: 12px; padding: 14px 12px 10px; }
+.b-author-profile h2 { font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; }
+.b-author-key { overflow-wrap: anywhere; }
+.b-avatar--large { width: 58px; height: 58px; font-size: 20px; overflow: hidden; }
+.b-avatar--large > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.b-author-index-help { flex-basis: 100%; text-align: center; }
+.b-author-index-help a { text-decoration: underline; }
+.b-author-index-help + .btn { margin-top: 8px; }
+.b-author-unresolved { display: grid; gap: 10px; padding: 12px; }
+.b-author-unresolved > .btn { justify-self: start; }
+@media (max-width: 768px) {
+  .b-author-profile { padding: 12px 8px 8px; gap: 7px; }
+  .b-author-profile h2 { font-size: 17px; }
+  .b-author-profile > .btn { padding-inline: 6px; flex: 0 0 auto; font-size: 12px; }
+  .b-avatar--large { width: 42px; height: 42px; }
+}

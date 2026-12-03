@@ -18,7 +18,7 @@ function harness(server, options={}) {
     if(path==='/api/comment-accounts')return{paused:Boolean(server.paused),primary:{bound:true},secondary:{bound:true}};
     if(path==='/api/comment-batches/current')return{batch:server.batch?{...server.batch}:null};
     if(path.endsWith('/comment-batches')){server.batch={id:'a'.repeat(32),author_id:'author',author_name:'博主',channel:body.channel,status:body.channel==='browser'?'waiting_browser':'running',completed:0,total:3,added:0};return{batch:{...server.batch}};}
-    if(path.endsWith('/browser'))return{batch:{...server.batch},work:{work_id:'7431234567890123456',token:server.badToken?'bad':'b'.repeat(32),claimed:Boolean(server.claimed)}};
+    if(path.endsWith('/browser'))return{batch:{...server.batch},work:{work_id:'7000000000000000007',token:server.badToken?'bad':'b'.repeat(32),claimed:Boolean(server.claimed)}};
     if(path.endsWith('/stop')){server.batch.status='stopped';return{batch:{...server.batch}};}
     if(path.endsWith('/resume')){server.batch.status=server.batch.channel==='browser'?'waiting_browser':'running';return{batch:{...server.batch}};}
     throw Error('Unexpected API '+path);

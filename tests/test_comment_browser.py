@@ -13,7 +13,7 @@ from app.store import Store
 from test_comment_fixtures import CLIENT, setup_comment_accounts
 
 
-WORK = '7431234567890123456'
+WORK = '7000000000000000007'
 
 
 def comment(cid, replies=0):
@@ -99,7 +99,7 @@ class BrowserCommentTests(unittest.TestCase):
     def test_work_id_mismatch_never_commits(self):
         token = self.start()['token']
         permit = self.permit(token)['permit']
-        wrong = comment('111') | {'aweme_id': '7431234567890123457'}
+        wrong = comment('111') | {'aweme_id': '7000000000000000008'}
         with self.assertRaises(BrowserError):
             self.page(token, '', 0, payload([wrong]), permit)
         self.assertEqual(self.store.comment_state(WORK)['total'], 0)
@@ -164,7 +164,7 @@ class BrowserCommentApiTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        app = make_app(root / 'data', root / 'media', token='browser-test-key')
+        app = make_app(root / 'data', root / 'media', token='browser-test-ke_V9!7')
         app.router.lifespan_context = no_lifespan
         app.state.store.save_work({'id': WORK, 'desc': 'local work', 'type': '视频'}, ['video.mp4'])
         self.store = app.state.store
@@ -172,7 +172,7 @@ class BrowserCommentApiTests(unittest.TestCase):
         self.client = TestClient(app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        self.auth = {'Authorization': 'Bearer browser-test-key'}
+        self.auth = {'Authorization': 'Bearer browser-test-ke_V9!7'}
         self.headers = {**self.auth, 'X-Cloudrift-Comment-Client': CLIENT,
                         'X-Cloudrift-Comment-Identity': self.identity}
         self.url = f'/api/works/{WORK}/comments/browser'

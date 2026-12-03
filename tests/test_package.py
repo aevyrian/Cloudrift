@@ -11,93 +11,120 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.package_image import add_healthcheck, project_files, source_zip, verify_linux_dependencies, write_layer, verify_vaapi
+from tools.package_image import (
+    add_healthcheck, checkout_snapshot, package_source, source_zip, verify_linux_dependencies,
+    verify_vaapi, write_application_layer, write_docker_context, write_layer,
+)
 from tools.prepare_ffmpeg import prepare as prepare_ffmpeg
 
 
 class PackageTests(unittest.TestCase):
-    def test_source_zip_uses_public_manifest_without_local_data_or_caches(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            included = {"app/main.py", "app/static/task-view.js", "userscripts/send.user.js", "tests/test_example.py",
-                        "vendor/TikTokDownloader/src/core.py", "vendor/TikTokDownloader/license",
-                        "tools/package_image.py", "tools/ffmpeg/.gitkeep", "tools/vaapi/.gitkeep",
-                        "tools/wheels/.gitkeep", ".env.example", "Dockerfile", "LICENSE", "THIRD_PARTY_NOTICES.md",
-                        "docs/superpowers/specs/2026-10-30-offline-comments-design.md",
-                        "docs/superpowers/plans/2026-10-30-history-comments-integration.md"}
-            excluded = {"app/.env", "app/credentials.json", "app/main.py.bak", "app/main.before.py",
-                        "app/__pycache__/main.py", "tests/.private/test_example.py", "tools/wheels/cache.whl",
-                        "tools/ffmpeg/ffmpeg.tar.xz", "tools/vaapi/runtime.tar", "tools/private.py",
-                        "vendor/TikTokDownloader/Volume/settings.json", "vendor/TikTokDownloader/docs/private.md",
-                        ".comet/config.yaml", ".env", ".env.production", "data/library.sqlite3", "docs/进度.md",
-                        "docs/superpowers/specs/private.md", "docs/superpowers/plans/private.md"}
-            for name in included | excluded:
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("synthetic", encoding="utf-8")
-            with patch("tools.package_image.ROOT", root):
-                source_zip(root / "source.zip")
-            with zipfile.ZipFile(root / "source.zip") as archive:
-                self.assertEqual(set(archive.namelist()), included)
-                self.assertIsNone(archive.testzip())
+    def make_snapshot(self, root, *, extra=(), missing=None):
+        source = Path(__file__).resolve().parents[1]
+        files = {
+            ".gitignore": b"app/ignored.py\n",
+            "Dockerfile": b"FROM scratch\n",
+            "frontend/package.json": b"{}",
+            "frontend/package-lock.json": b"{}",
+            "frontend/src/core/media/media.ts": b"export {};",
+            "frontend/dist/index.html": b"BUILD CANARY",
+            "frontend/node_modules/private.js": b"CACHE CANARY",
+            "media/private.ts": b"MEDIA CANARY",
+            "app/main.py": b'VERSION = "9.8.7"\n',
+            "app/__main__.py": b"pass\n",
+            "userscripts/douyin-send.user.js": b"// synthetic sender\n",
+            ".env": b"tracked private canary\n",
+            "AGENTS.md": b"local instructions\n",
+            "docs/superpowers/private.md": b"tracked internal notes\n",
+            "LICENSE": b"GPL fixture\n",
+            "THIRD_PARTY_NOTICES.md": b"Fixture notices\n",
+            "vendor/TikTokDownloader/license": b"Upstream GPL fixture\n",
+        }
+        for name in ("licenses/Apache-2.0", "licenses/NOTICE-evil0ctal.txt", "licenses/ffmpeg/SOURCE.md",
+                     "tools/ffmpeg/source-manifest.json"):
+            files[name] = (source / name).read_bytes()
+        files.pop(missing, None)
+        for name, value in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+        def git(*args, input=None):
+            return subprocess.check_output(["git", "-C", str(root), *args], input=input).strip()
 
-    def test_source_only_cli_packages_without_cached_dependencies(self):
+        git("init", "-q")
+        git("config", "core.ignorecase", "false")
+        ref = git("symbolic-ref", "HEAD")
+        # Fast-import only writes to this disposable repository, not the shared branch.
+        stream = (b"commit " + ref + b"\ncommitter Fixture <fixture@example.invalid> 1000000000 +0000\n"
+                  b"data 0\n")
+        for name, mode, value in [(name, "100644", value) for name, value in files.items()] + list(extra):
+            stream += f"M {mode} inline {name}\ndata {len(value)}\n".encode() + value + b"\n"
+        git("fast-import", "--quiet", input=stream + b"\ndone\n")
+        return git("rev-parse", "HEAD").decode(), files
+
+    def test_zip_docker_and_crane_ignore_all_worktree_canaries(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            source_root = Path(__file__).resolve().parents[1]
-            for name in ("tools/package_image.py", "tools/prepare_ffmpeg.py"):
-                target = root / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source_root / name, target)
-            files = {
-                "app/main.py": 'VERSION = "9.8.7"\n',
-                "userscripts/douyin-send.user.js": "// synthetic sender\n",
-                ".github/workflows/ci.yml": "name: synthetic\n",
-                "docs/architecture.md": "architecture\n",
-                "docs/migration.md": "migration\n",
-                "docs/superpowers/specs/2026-10-30-offline-comments-design.md": "design\n",
-                "docs/superpowers/plans/2026-10-30-history-comments-integration.md": "plan\n",
-                "vendor/TikTokDownloader/PATCHES.md": "patches\n",
-                ".env": "must not be included\n",
-                "AGENTS.md": "local instructions",
-            }
-            for name, content in files.items():
-                target = root / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
-            cli = [sys.executable, "-S", str(root / "tools/package_image.py")]
-            version = subprocess.check_output([*cli, "--version"], cwd=root, text=True)
-            self.assertEqual(version.strip(), "9.8.7")
-            result = subprocess.run([*cli, "--source-only"], cwd=root, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            sha, files = self.make_snapshot(root)
+            (root / "app/main.py").write_text("DIRTY CANARY", encoding="utf-8")
+            (root / "app/untracked.py").write_bytes(b"UNTRACKED CANARY")
+            (root / "app/ignored.py").write_bytes(b"IGNORED CANARY")
+            try:
+                (root / "app/local-link.py").symlink_to(root / "app/ignored.py")
+            except OSError:
+                pass  # Windows test runners may not have symlink privileges.
+            snapshot = checkout_snapshot(root, sha)
+            with patch("tools.package_image.ROOT", root):
+                package_source(snapshot)
+            context = root / "context"
+            write_docker_context(context, snapshot)
+            layer = root / "app.tar"
+            write_application_layer(layer, snapshot)
             dist = root / "dist"
-            archive_path = dist / "cloudrift-v9.8.7-source.zip"
-            manifest_path = dist / "cloudrift-v9.8.7-files.sha256"
-            sender_path = dist / "douyin-send.user.js"
-            sums_path = dist / "SHA256SUMS.txt"
-            self.assertEqual({p.name for p in dist.iterdir()},
-                             {archive_path.name, manifest_path.name, sender_path.name, sums_path.name})
-            with zipfile.ZipFile(archive_path) as archive:
-                entries = dict(line.split("  ", 1)[::-1] for line in manifest_path.read_text(encoding="utf-8").splitlines())
-                self.assertEqual(set(entries), set(archive.namelist()))
-                for name, digest in entries.items():
-                    self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest)
-                self.assertTrue(set(files) - {".env", "AGENTS.md"} <= set(entries))
-                self.assertNotIn(".env", entries)
-                self.assertNotIn("AGENTS.md", entries)
-                self.assertEqual(sender_path.read_bytes(), archive.read("userscripts/douyin-send.user.js"))
-            sums = dict(line.split("  ", 1)[::-1] for line in sums_path.read_text(encoding="utf-8").splitlines())
-            self.assertEqual(set(sums), {archive_path.name, manifest_path.name, sender_path.name})
-            for name, digest in sums.items():
-                self.assertEqual(hashlib.sha256((dist / name).read_bytes()).hexdigest(), digest)
-            self.assertFalse((root / ".comet").exists())
-            original_archive = archive_path.read_bytes()
-            (root / "docs/migration.md").unlink()
-            missing = subprocess.run([sys.executable, "-S", str(root / "tools/package_image.py"), "--source-only"],
-                                     cwd=root, capture_output=True, text=True)
-            self.assertNotEqual(missing.returncode, 0)
-            self.assertIn("docs/migration.md", missing.stderr)
-            self.assertEqual(archive_path.read_bytes(), original_archive)
+            manifest = (dist / "cloudrift-v9.8.7-files.sha256").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(manifest[0], f"# commit {sha}")
+            expected = sorted(set(files) - {".env", "AGENTS.md", "docs/superpowers/private.md",
+                                            "frontend/dist/index.html", "frontend/node_modules/private.js", "media/private.ts"})
+            sums = dict(line.split("  ", 1)[::-1] for line in manifest[1:])
+            self.assertEqual(list(sums), expected)
+            with zipfile.ZipFile(dist / "cloudrift-v9.8.7-source.zip") as zipped, tarfile.open(layer) as tar:
+                self.assertEqual(zipped.namelist(), expected)
+                self.assertEqual(sorted(p.relative_to(context).as_posix() for p in context.rglob("*") if p.is_file()), expected)
+                self.assertTrue(set(tar.getnames()) <= {f"app/{name}" for name in expected})
+                for name in expected:
+                    self.assertEqual(zipped.read(name), files[name])
+                    self.assertEqual((context / name).read_bytes(), files[name])
+                    self.assertEqual(sums[name], hashlib.sha256(files[name]).hexdigest())
+                for item in tar.getnames():
+                    self.assertEqual(tar.extractfile(item).read(), files[item.removeprefix("app/")])
+                self.assertIn(b"Apache License", tar.extractfile("app/licenses/Apache-2.0").read())
+                self.assertIn(b"Evil0ctal", zipped.read("licenses/NOTICE-evil0ctal.txt"))
+            self.assertEqual((dist / "douyin-send.user.js").read_bytes(), files["userscripts/douyin-send.user.js"])
+
+    def test_default_image_path_refuses_to_assemble_without_dockerfile(self):
+        from tools.package_image import main
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.make_snapshot(root)
+            with patch("tools.package_image.ROOT", root), patch.object(sys, "argv", ["package_image.py"]), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    main()
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("Image assembly requires the Dockerfile", err.getvalue())
+            self.assertFalse((root / ".comet/package").exists())
+
+    def test_rejects_tracked_symlink_case_collision_and_missing_license(self):
+        for extra, missing, error in (
+            ([("app/link.py", "120000", b"../LICENSE")], None, "non-regular"),
+            ([("app/Main.py", "100644", b"conflict")], None, "case"),
+            ([("app/same/first.py", "100644", b"x"), ("app/Same/second.py", "100644", b"x")], None, "case"),
+            ([], "licenses/Apache-2.0", "licenses/Apache-2.0"),
+        ):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                self.make_snapshot(root, extra=extra, missing=missing)
+                with self.assertRaisesRegex((ValueError, FileNotFoundError), error):
+                    checkout_snapshot(root)
 
     def test_hardware_runtime_checksum_rejects_corrupt_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,26 +153,6 @@ class PackageTests(unittest.TestCase):
             header[18:20] = (62).to_bytes(2, "little")
             binary.write_bytes(header)
             verify_linux_dependencies(root)
-
-    def test_project_layer_excludes_credentials_and_machine_files(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "app/main.py", "app/.env", "app/__pycache__/main.pyc",
-                     "vendor/TikTokDownloader/license", "vendor/TikTokDownloader/Volume/settings.json",
-                     "vendor/TikTokDownloader/src/core.py", "userscripts/send.user.js",
-                     ".venv/secret", "app/native.pyd"]
-            for name in files:
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("content", encoding="utf-8")
-            layer = root / "layer.tar"
-            write_layer(layer, [(p, "app/" + p.relative_to(root).as_posix()) for p in project_files(root)])
-            with tarfile.open(layer) as archive:
-                self.assertEqual(set(archive.getnames()), {
-                    "app/LICENSE", "app/THIRD_PARTY_NOTICES.md",
-                    "app/app/main.py", "app/vendor/TikTokDownloader/license",
-                    "app/vendor/TikTokDownloader/src/core.py", "app/userscripts/send.user.js"})
-                self.assertTrue(all(item.mode == 0o644 for item in archive.getmembers()))
 
     def test_healthcheck_rewrites_config_id_and_keeps_layers(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -22,7 +22,7 @@ const chooseCore=card=>{const source=flatten(card).find(n=>n.tagName==='SELECT')
 const pending=[],made=[],revoked=[];
 const panel=createCommentsPanel({document:{body:new Node('body')},element:(...a)=>new Node(...a),api:accountApi(pending),binary:async()=>({size:20*1024*1024}),objectURL:{createObjectURL(){const id='blob:'+made.length;made.push(id);return id;},revokeObjectURL:u=>revoked.push(u)},formatDate:()=>''});
 const card=new Node('article'),trigger=new Node('button');
-const result={can_save:true,status:{integrity:'finished-visible',operation:'finished',total:1,replies:0},items:[{id:'1',text:'image comment',attachments:[{id:'a',kind:'image',status:'saved'}]}],next_offset:null};
+const result={can_save:true,status:{integrity:'finished-visible',operation:'finished',total:1,replies:0},items:[{id:'1',text:'image comment',attachments:[{id:'a',kind:'image',status:'saved',url:'/api/comment-assets/a?exp=9999999999&sig=fixture'}]}],next_offset:null};
 panel.open({id:'1234567890123456789'},card,trigger);pending.shift()(result);await tick();
 for(let i=0;i<3;i++){chooseCore(card);const op=flatten(card).find(n=>n.textContent==='后台大号：更新评论').click();pending.shift()({});await tick();pending.shift()(result);await op;await tick();}
 assert.equal(flatten(card).filter(n=>n.tagName==='IMG').length,1);
@@ -33,7 +33,7 @@ panel.close();assert.equal(revoked.length,4);
 {
   const replies=[], images=[], made2=[], panel2=createCommentsPanel({document:{body:new Node('body')},element:(...a)=>new Node(...a),api:accountApi(replies),binary:()=>new Promise(resolve=>images.push(resolve)),objectURL:{createObjectURL(){made2.push('blob:late');return 'blob:late';},revokeObjectURL(){}},formatDate:()=>''});
   const second=new Node('article');panel2.open({id:'1234567890123456789'},second,trigger);
-  replies.shift()({...result,items:[{id:'1',text:'old',reply_count:1,attachments:[{id:'a',kind:'image',status:'saved'}]}]});await tick();
+  replies.shift()({...result,items:[{id:'1',text:'old',reply_count:1,attachments:[{id:'a',kind:'image',status:'saved',url:'/api/comment-assets/a?exp=9999999999&sig=fixture'}]}]});await tick();
   flatten(second).find(n=>n.textContent==='查看 1 条回复').click();const oldReply=replies.shift();
   chooseCore(second);flatten(second).find(n=>n.textContent==='后台大号：更新评论').click();replies.shift()({});await tick();
   replies.shift()({...result,items:[{id:'1',text:'new',attachments:[]}]});await tick();

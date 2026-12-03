@@ -14,8 +14,11 @@
     return tasks.find(task => String(task.id) === String(id)) || tasks.find(task => ATTENTION.includes(task.status)) || tasks[0];
   }
   function taskCounts(tasks) { return Object.fromEntries(FILTERS.map(([filter]) => [filter, tasks.filter(task => groupMatches(task, filter)).length])); }
+  function isTerminal(task) {
+    return ['completed', 'no_update', 'failed', 'interrupted', 'cancelled'].includes(task.status);
+  }
   function bulkEligible(task, action) {
-    return action === 'pause' ? ACTIVE.includes(task.status) : action === 'resume' ? task.status === 'paused' : action === 'retry' ? ['failed','interrupted','cancelled'].includes(task.status) : action === 'cancel' ? !['completed','cancelled'].includes(task.status) : true;
+    return action === 'pause' ? ACTIVE.includes(task.status) : action === 'resume' ? task.status === 'paused' : action === 'retry' ? ['failed','interrupted','cancelled'].includes(task.status) : action === 'cancel' ? !['completed','no_update','cancelled'].includes(task.status) : true;
   }
   function create({ application, makeTaskCard, title, onBatch = async () => {}, loadDetail, isActive = () => true }) {
     const byId = id => document.getElementById(id);
@@ -33,7 +36,8 @@
         if (batching) return;
         const selection=['pause','resume'].includes(value)?tasks:filterTasks(tasks,filter,query.value,title);
         const ids=selection.filter(task=>bulkEligible(task,value)).map(task=>task.id);
-        batching=true;render();try{await onBatch(value,ids);}finally{batching=false;render();}
+        const expectedVersions=value==='delete'?Object.fromEntries(selection.map(task=>[task.id,task.row_version])):undefined;
+        batching=true;render();try{await onBatch(value,ids,expectedVersions);}finally{batching=false;render();}
       });byId('task-bulk-actions').append(button);bulkButtons.set(value,button);
     }
     application.dataset.taskLayout = 'a';
@@ -119,7 +123,7 @@
       }
     };
   }
-  const exports = { groupMatches, filterTasks, selectedTask, taskCounts, bulkEligible, create };
+  const exports = { groupMatches, filterTasks, selectedTask, taskCounts, bulkEligible, isTerminal, create };
   if (typeof module !== 'undefined' && module.exports) module.exports = exports;
   else window.CloudriftTaskView = exports;
 })();

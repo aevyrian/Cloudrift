@@ -68,6 +68,7 @@ class Extractor:
         type_="detail",
         proxy: str = None,
     ) -> Union[list[str], tuple[bool, list[str]], str]:
+        self.requester.require_standalone()
         text = await self.requester.run(
             text,
             proxy,
@@ -91,6 +92,7 @@ class Extractor:
         pattern,
         index=1,
     ) -> str:
+        self.requester.require_standalone()
         html = await self.requester.request_url(
             url,
             "text",
@@ -196,6 +198,7 @@ class ExtractorTikTok(Extractor):
         tuple[bool, list[str], list[str | None]],
         str,
     ]:
+        self.requester.require_standalone()
         text = await self.requester.run(
             text,
             proxy,

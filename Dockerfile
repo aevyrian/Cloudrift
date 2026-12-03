@@ -1,3 +1,10 @@
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm@sha256:57d96f71de145a98e7ceca18ee4ade77bba4103a33a72dfaea026b23625c6bf0 AS vaapi
 COPY tools/build_vaapi.sh /tmp/build_vaapi.sh
 COPY tools/vaapi/ /tmp/vaapi-cache/
@@ -33,10 +40,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       pip install --only-binary=:all: --timeout=120 --retries=5 --target=/opt/python -r requirements.txt; \
     fi
 COPY app ./app
+COPY --from=frontend /frontend/dist ./frontend/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
+COPY licenses/ ./licenses/
 COPY vendor/TikTokDownloader ./vendor/TikTokDownloader
 COPY userscripts ./userscripts
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/livez', timeout=5)"]
 CMD ["python", "-m", "app"]

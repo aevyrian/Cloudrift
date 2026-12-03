@@ -6,7 +6,7 @@ from curl_cffi.requests import get
 
 from src.custom import wait
 from src.extract import Extractor
-from src.tools import Retry, capture_error_request
+from src.tools import DownloaderError, Retry, capture_error_request
 from src.translation import _
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ class DetailTikTokUnofficial:
         *args,
         **kwargs,
     ):
+        self.embedded = getattr(params, "embedded", False)
         self.log = params.logger
         self.console = params.console
         self.api = "https://www.tikwm.com/api/"
@@ -45,6 +46,8 @@ class DetailTikTokUnofficial:
     async def request_data_get(
         self,
     ):
+        if self.embedded:
+            raise DownloaderError("Unofficial TikTok networking is disabled in embedded mode")
         response = get(
             self.api,
             params={"url": self.detail_id, "hd": "1"},
@@ -67,7 +70,7 @@ class DetailTikTokUnofficial:
                 return data["data"]
             raise KeyError
         except KeyError:
-            self.log.error(_("数据解析失败，请告知作者处理: {data}").format(data=data))
+            self.log.error(_("数据解析失败，请告知作者处理"))
 
 
 class DetailTikTokExtractor:

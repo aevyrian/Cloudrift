@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.comments import CommentService
 from app.core import CommentBlocked
+from app.disk_guard import DiskGuard
 from app.store import Store
 from test_comments_store import WORK, item
 from test_comment_fixtures import COOKIE, setup_comment_accounts
@@ -49,6 +51,24 @@ class CommentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.store.create_task(WORK, 'detail')
         self.assertFalse(await self.service.step())
         self.assertEqual(self.core.calls, [])
+
+    async def test_future_media_retry_yields_until_due_then_reclaims_priority(self):
+        delayed = self.store.create_task('delayed', 'author')
+        paused = self.store.create_task('paused', 'detail')
+        confirmation = self.store.create_task('confirmation', 'detail')
+        self.store.pause_task(paused['id'])
+        self.store.update_task(confirmation['id'], status='awaiting_confirmation')
+        with self.store.connect() as db:
+            db.execute('UPDATE tasks SET retry_at=103 WHERE id=?', (delayed['id'],))
+        self.queue(WORK)
+        self.core.responses = [{'items': [item('111')], 'next_cursor': 1, 'has_more': True, 'total': 2}]
+        with patch('app.comments.time.time', return_value=100):
+            self.assertTrue(await self.service.step())
+        with patch('app.comments.time.time', return_value=103):
+            self.assertFalse(await self.service.step())
+            self.assertEqual(self.store.claim_task()['id'], delayed['id'])
+        self.assertEqual(len(self.core.calls), 1)
+        self.assertEqual(self.store.comment_state(WORK)['total'], 1)
 
     async def test_core_requires_matching_unambiguous_cookie_identity(self):
         for cookie in ('', 'sessionid=synthetic-session',
@@ -202,6 +222,48 @@ class CommentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.store.comment_accounts.status()['paused'])
         self.assertEqual(self.store.comment_job(WORK)['checkpoint']['cursor'], 0)
 
+    async def test_sqlite_full_during_page_save_preserves_account_and_retries_cursor(self):
+        self.service.disk_guard = DiskGuard(
+            self.store.root, self.store.root, usage_probe=lambda _: SimpleNamespace(free=20 << 30, total=30 << 30))
+        page = {'items': [item('111')], 'next_cursor': 12, 'has_more': False, 'total': 1}
+        self.core.responses = [page, page]
+        self.queue(WORK)
+        before = self.store.comment_job(WORK)
+        error = sqlite3.OperationalError('database or disk is full')
+        with patch.object(self.store, 'comment_commit_page', side_effect=error):
+            with patch('app.comments.time.time', return_value=100):
+                self.assertFalse(await self.service.step())
+        job = self.store.comment_job(WORK)
+        self.assertEqual((job['operation'], job['token'], job['checkpoint']),
+                         ('running', before['token'], before['checkpoint']))
+        self.assertFalse(self.store.comment_accounts.status()['paused'])
+        self.assertTrue(self.service.disk_guard.snapshot()['disk_low'])
+        with patch('app.comments.time.time', return_value=103):
+            self.assertTrue(await self.service.step())
+        self.assertEqual([call[1] for call in self.core.calls], [0, 0])
+        self.assertEqual(self.store.comment_job(WORK)['checkpoint']['cursor'], 12)
+
+    async def test_sqlite_full_during_asset_save_keeps_asset_pending(self):
+        self.service.disk_guard = DiskGuard(
+            self.store.root, self.store.root, usage_probe=lambda _: SimpleNamespace(free=20 << 30, total=30 << 30))
+        self.queue(WORK)
+        job = self.store.comment_claim()
+        asset = {'kind': 'image', 'source_url': 'https://example.invalid/a', 'status': 'pending', 'error': ''}
+        self.store.comment_commit_page(WORK, job['token'], [item('111', attachments=[asset])],
+                                       {'cursor': 1, 'root_done': True, 'replies': []}, 1, 0)
+        before = self.store.comment_job(WORK)
+        error = sqlite3.OperationalError('synthetic SQLite failure')
+        error.sqlite_errorcode = sqlite3.SQLITE_FULL
+        saved = {'relative_path': 'comment-assets/fake.png', 'sha256': 'a' * 64, 'bytes': 10}
+        with patch('app.comment_assets.download_asset', new=AsyncMock(return_value=saved)), patch.object(
+                self.store, 'comment_commit_asset', side_effect=[error, None]) as commit:
+            self.assertFalse(await self.service.step())
+            self.assertEqual(commit.call_count, 1)
+        self.assertEqual(self.store.comment_job(WORK), before)
+        self.assertEqual(self.store.comment_next_asset(WORK)['status'], 'pending')
+        self.assertFalse(self.store.comment_accounts.status()['paused'])
+        self.assertTrue(self.service.disk_guard.snapshot()['disk_low'])
+
     async def test_limits_stop_before_request_and_recover_only_running(self):
         self.queue(WORK)
         with self.store.connect() as db:
@@ -224,11 +286,15 @@ class CommentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.store.comment_commit_page(WORK, job['token'], [item('111', attachments=assets)],
                                        {'cursor': 1, 'root_done': True, 'replies': []}, 1, 0)
         saved = {'relative_path': 'comment-assets/fake.png', 'sha256': 'a' * 64, 'bytes': 10}
+        self.core.egress_gateway = first_gateway = object()
         with patch('app.comment_assets.download_asset', new=AsyncMock(side_effect=[saved, RuntimeError('private url')])) as download:
             await self.service.step()
             self.assertEqual(download.await_count, 1)
+            self.assertIs(download.await_args.kwargs['gateway'], first_gateway)
+            self.core.egress_gateway = second_gateway = object()
             await self.service.step()
             self.assertEqual(download.await_count, 2)
+            self.assertIs(download.await_args.kwargs['gateway'], second_gateway)
             await self.service.step()
         state = self.store.comment_state(WORK)
         self.assertEqual((state['operation'], state['integrity']), ('finished', 'partial'))
@@ -283,10 +349,9 @@ class CommentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asset_path(self.store.root, self.store.comment_asset(asset['id'])).read_bytes(), b'old-image')
         snapshot = self.store.comment_snapshot(WORK)
         exported, _, _ = export_snapshot(snapshot, self.store.root, 'zip')
-        with zipfile.ZipFile(exported) as archive:
+        with exported, zipfile.ZipFile(exported) as archive:
             self.assertEqual(archive.read('assets/' + old_file.name), b'old-image')
             self.assertEqual(json.loads(archive.read('comments.json'))['status']['integrity'], 'partial')
-        exported.unlink()
         self.queue(WORK, 'continue')
         new = {'relative_path': 'comment-assets/' + new_file.name, 'sha256': 'b' * 64, 'bytes': 9}
         with patch('app.comment_assets.download_asset', new=AsyncMock(return_value=new)):

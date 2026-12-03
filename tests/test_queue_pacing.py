@@ -25,7 +25,7 @@ class QueuePacingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_first_author_rests_before_next_task_and_restart_keeps_deadline(self):
         first = self.store.create_task(self.url, 'author')
-        second = self.store.create_task('7431234567890123457', 'detail')
+        second = self.store.create_task('7000000000000000008', 'detail')
         with patch('app.main.time.time', return_value=1000), patch('app.main.secrets.randbelow', return_value=0):
             await self.service.process_one()
         self.assertEqual(self.store.task(first['id'])['status'], 'completed')
@@ -213,7 +213,7 @@ class QueuePacingTests(unittest.IsolatedAsyncioTestCase):
             return [{**item, 'uid': 'same-author', 'id': str(int(WORK_ID) + i)} for i in range(3)]
         self.core.parse = many
         task = self.store.create_task(self.url, 'author')
-        with patch('app.main.recorded_downloads', wraps=recorded_downloads) as records, patch.object(
+        with patch('app.job_service.recorded_downloads', wraps=recorded_downloads) as records, patch.object(
                 self.store, 'legacy_unidentified', wraps=self.store.legacy_unidentified) as names:
             await self.service.process_one()
         self.assertEqual(self.store.task(task['id'])['completed'], 3)
@@ -225,14 +225,15 @@ class PacingApiTests(unittest.TestCase):
     def test_queued_tasks_show_rest_deadline_without_changing_stored_message(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            app = make_app(root / 'data', root / 'media', token='test-key', core=FakeCore(root / 'media'))
+            app = make_app(root / 'data', root / 'media', token='test-key_V9!7', core=FakeCore(root / 'media'))
             store = app.state.store
             store.set_setting('queue_resume_at', 9999999999)
             task = store.create_task(WORK_ID, 'detail')
             with TestClient(app) as client:
-                response = client.get('/api/tasks', headers={'Authorization': 'Bearer test-key'})
+                response = client.get('/api/tasks', headers={'Authorization': 'Bearer test-key_V9!7'})
                 self.assertEqual(response.status_code, 200)
-                self.assertIn('休息', response.json()[0]['message'])
+                self.assertRegex(response.json()[0]['message'], r'^队列休息中，预计 \d{2}:\d{2}:\d{2} 按顺序继续$')
+                self.assertEqual(response.json()[0]['task_reason'], 'queue_cooldown')
                 self.assertEqual(response.json()[0]['queue_resume_at'], 9999999999)
                 self.assertEqual(client.get('/health').status_code, 200)
             self.assertEqual(store.task(task['id'])['message'], '')

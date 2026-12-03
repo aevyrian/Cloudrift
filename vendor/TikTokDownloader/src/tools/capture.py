@@ -25,14 +25,14 @@ def capture_error_params(function):
         ):
             logger.error(_("响应内容不是有效的 JSON 数据"))
         except HTTPError as e:
-            logger.error(_("响应码异常：{error}").format(error=e))
+            logger.error(_("响应码异常：{error}").format(error=type(e).__name__))
         except Timeout as e:
-            logger.error(_("请求超时：{error}").format(error=e))
+            logger.error(_("请求超时：{error}").format(error=type(e).__name__))
         except (
             RequestException,
             SSLError,
         ) as e:
-            logger.error(_("网络异常：{error}").format(error=e))
+            logger.error(_("网络异常：{error}").format(error=type(e).__name__))
         return None
 
     return inner
@@ -45,14 +45,14 @@ def capture_error_request(function):
         except (JSONDecodeError, UnicodeDecodeError):
             self.log.error(_("响应内容不是有效的 JSON 数据，请尝试更新 Cookie！"))
         except HTTPError as e:
-            self.log.error(_("响应码异常：{error}").format(error=e))
+            self.log.error(_("响应码异常：{error}").format(error=type(e).__name__))
         except Timeout as e:
-            self.log.error(_("请求超时：{error}").format(error=e))
+            self.log.error(_("请求超时：{error}").format(error=type(e).__name__))
         except (
             RequestException,
             SSLError,
         ) as e:
-            self.log.error(_("网络异常：{error}").format(error=e))
+            self.log.error(_("网络异常：{error}").format(error=type(e).__name__))
         return None
 
     return inner

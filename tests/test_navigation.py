@@ -14,7 +14,7 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
     async def test_slow_library_query_does_not_block_settings(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', {'APP_LEGACY': ''}):
             root = Path(folder)
-            app = make_app(root / 'data', root / 'media', token='test-navigation-key', core=SimpleNamespace(ready=True, error=''))
+            app = make_app(root / 'data', root / 'media', token='test-navigation_V9!7', core=SimpleNamespace(ready=True, error=''))
             started, release = threading.Event(), threading.Event()
             original = app.state.store.library
             def slow_library(*args, **kwargs):
@@ -22,7 +22,7 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
                 release.wait(1)
                 return original(*args, **kwargs)
             app.state.store.library = slow_library
-            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test', headers={'Authorization': 'Bearer test-navigation-key'}) as client:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test', headers={'Authorization': 'Bearer test-navigation_V9!7'}) as client:
                 library = asyncio.create_task(client.get('/api/library?seed=123'))
                 try:
                     while not started.is_set():

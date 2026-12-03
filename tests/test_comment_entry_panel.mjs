@@ -14,7 +14,7 @@ class Node {
 const flat = node => [node, ...node.children.flatMap(flat)];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 for (const channel of ['core', 'browser']) {
-  const calls = [], id = '7431234567890123456'; let settings = 0;
+  const calls = [], id = '7000000000000000007'; let settings = 0;
   const api = async (path, method = 'GET', body) => {
     calls.push({path, method, body});
     if (path === '/api/comment-accounts') return {paused:false,primary:{bound:true},secondary:{bound:true}};

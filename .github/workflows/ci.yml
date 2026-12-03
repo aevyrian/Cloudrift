@@ -15,16 +15,23 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - name: Install dependencies
         run: |
           python -m pip install --only-binary=:all: -r requirements-dev.txt
+      - name: Build and test Vite frontend
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          npm test --prefix frontend
       - name: Test Python and browser scripts
         run: |
           python -m unittest discover -s tests -v
@@ -35,8 +42,10 @@ jobs:
           version="$(python tools/package_image.py --version)"
           echo "CLOUDRIFT_VERSION=$version" >> "$GITHUB_ENV"
           python tools/package_image.py --source-only
+          python tools/check_release_privacy.py --git-tree "$GITHUB_SHA"
+          python tools/package_image.py --ref "$GITHUB_SHA" --docker-context "$RUNNER_TEMP/cloudrift-context"
       - name: Build clean Linux amd64 image
-        run: docker compose build
+        run: docker compose -f "$RUNNER_TEMP/cloudrift-context/docker-compose.yml" build
       - name: Verify fresh container startup
         run: |
           docker compose up -d --no-build
@@ -45,6 +54,17 @@ jobs:
               python -c 'import json, os; d=json.load(open("/tmp/health.json")); assert d["status"] == "ok" and d["core_ready"] and d["worker_alive"] and d["version"] == os.environ["CLOUDRIFT_VERSION"]'; then
               cat /tmp/health.json
               curl --fail --silent http://127.0.0.1:8090/ > /tmp/index.html
+              image="cloudrift:$CLOUDRIFT_VERSION"
+              module="$(docker run --rm --network none --entrypoint cat "$image" /app/frontend/dist/index.html | grep -oE '/ui/assets/[^" ]+\.js' | head -n 1)"
+              test -n "$module"
+              grep -Fq "$module" /tmp/index.html
+              expected="$(docker run --rm --network none --entrypoint sha256sum "$image" "/app/frontend/dist/${module#/ui/}" | cut -d ' ' -f 1)"
+              curl --fail --silent --show-error "http://127.0.0.1:8090$module" -o /tmp/cloudrift-module.js
+              test "$(sha256sum /tmp/cloudrift-module.js | cut -d ' ' -f 1)" = "$expected"
+              curl --fail --silent --show-error http://127.0.0.1:8090/douyin-send.user.js -o /tmp/cloudrift-sender.js
+              cmp /tmp/cloudrift-sender.js dist/douyin-send.user.js
+              docker image inspect "$image" --format '{{.Id}}'
+              echo "$expected  $module"
               exit 0
             fi
             sleep 2

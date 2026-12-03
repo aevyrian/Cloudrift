@@ -1,6 +1,9 @@
+import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi import HTTPException
 
@@ -11,7 +14,7 @@ from app.store import Store
 from test_comment_fixtures import setup_comment_accounts
 
 
-WORK = '7431234567890123456'
+WORK = '7000000000000000007'
 
 
 class CommentBatchTests(unittest.TestCase):
@@ -49,6 +52,35 @@ class CommentBatchTests(unittest.TestCase):
         self.assertEqual(self.store.comment_job(WORK)['operation'], 'browser')
         self.assertIsNone(self.service.browser_current(batch['id'])['work'])
 
+    def test_start_decodes_only_matching_preview_once_and_idle_step_stays_read_only(self):
+        preview = [{'sec_uid': 'SEC_user_123', 'uid': '1234', 'nickname': '作者'}]
+        other = [{'sec_uid': 'unrelated', 'uid': '5678'}]
+        self.store.create_task(self.author['url'], 'author', preview=preview)
+        self.store.create_task('https://www.douyin.com/user/unrelated', 'author', preview=other)
+        original = json.loads
+        touched = []
+
+        def decode(value, *args, **kwargs):
+            if 'sec_uid' in value:
+                touched.append(value)
+            return original(value, *args, **kwargs)
+
+        with patch('app.comment_entry.json.loads', side_effect=decode):
+            self.assertEqual(self.start()['status'], 'waiting_browser')
+        self.assertEqual([original(value) for value in touched], [preview])
+        connect = self.store.connect
+
+        @contextmanager
+        def short_wait():
+            with connect() as db:
+                db.execute('PRAGMA busy_timeout=5')
+                yield db
+
+        with connect() as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            with patch.object(self.store, 'connect', short_wait):
+                self.service.step()
+
     def test_core_requires_explicit_primary_and_pauses_on_recovery(self):
         with self.assertRaises(AccountError):
             self.start('core')
@@ -80,7 +112,7 @@ class CommentBatchTests(unittest.TestCase):
             self.service.resume(batch['id'])
 
     def test_failed_item_does_not_dispatch_next(self):
-        self.store.save_work({'id': '7431234567890123457', 'sec_uid': 'SEC_user_123'}, ['b'])
+        self.store.save_work({'id': '7000000000000000008', 'sec_uid': 'SEC_user_123'}, ['b'])
         batch = self.start()
         current = self.service.browser_current(batch['id'])['work']
         self.store.comment_end(current['work_id'], current['token'], 'failed', '模拟失败')
@@ -92,7 +124,7 @@ class CommentBatchTests(unittest.TestCase):
         self.assertIsNone(self.store.comment_job(WORK))
 
     def test_recovery_preserves_completed_count_and_resume_dispatches(self):
-        self.store.save_work({'id': '7431234567890123457', 'sec_uid': 'SEC_user_123'}, ['b'])
+        self.store.save_work({'id': '7000000000000000008', 'sec_uid': 'SEC_user_123'}, ['b'])
         batch = self.start()
         first = self.service.browser_current(batch['id'])['work']
         self.store.comment_end(first['work_id'], first['token'], 'finished', '', finished=True)
@@ -109,11 +141,11 @@ class CommentBatchTests(unittest.TestCase):
 
     def test_alias_change_pauses_without_dispatch(self):
         self.store.save_work({'id': 'legacy-one', 'uid': '111'}, ['old'])
-        self.store.save_work({'id': '7431234567890123457', 'sec_uid': 'SEC_user_123'}, ['new'])
+        self.store.save_work({'id': '7000000000000000008', 'sec_uid': 'SEC_user_123'}, ['new'])
         task = self.store.create_task(self.author['url'], 'author', author_id='author')
         self.store.update_task(task['id'], preview=[{'sec_uid': 'SEC_user_123', 'uid': '111'}])
         with self.store.connect() as db:
-            db.execute('INSERT INTO work_aliases VALUES (?,?)', ('7431234567890123458', 'legacy-one'))
+            db.execute('INSERT INTO work_aliases VALUES (?,?)', ('7000000000000000009', 'legacy-one'))
         batch = self.start()
         first = self.service.browser_current(batch['id'])['work']
         with self.store.connect() as db:
@@ -125,7 +157,7 @@ class CommentBatchTests(unittest.TestCase):
             self.store.comment_end(second['work_id'], second['token'], 'finished', '', finished=True)
             self.service.step()
         self.assertEqual(self.service.status()['batch']['status'], 'paused')
-        self.assertIsNone(self.store.comment_job('7431234567890123458'))
+        self.assertIsNone(self.store.comment_job('7000000000000000009'))
 
     def test_added_counts_active_then_stop_once(self):
         batch = self.start()

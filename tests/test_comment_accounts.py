@@ -11,8 +11,8 @@ from app.main import make_app
 from app.comment_accounts import AccountError, cookie_fingerprint
 
 
-WORK = '7431234567890123456'
-OTHER_WORK = '7431234567890123457'
+WORK = '7000000000000000007'
+OTHER_WORK = '7000000000000000008'
 PRIMARY_COOKIE = 'uid_tt=synthetic-primary; sessionid=synthetic-session'
 SECONDARY = 'b' * 64
 CLIENT = 'c' * 32
@@ -38,14 +38,14 @@ class CommentAccountsApiTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.auth = {'Authorization': 'Bearer synthetic-account-key'}
+        self.auth = {'Authorization': 'Bearer synthetic-accou_V9!7'}
         self.client, self.app = self.make_client()
         self.primary = cookie_fingerprint(PRIMARY_COOKIE, self.app.state.store.comment_accounts.status()['identity_salt'])
         for work in (WORK, OTHER_WORK):
             self.app.state.store.save_work({'id': work, 'type': '视频'}, ['video.mp4'])
 
     def make_client(self):
-        app = make_app(self.root / 'data', self.root / 'media', token='synthetic-account-key')
+        app = make_app(self.root / 'data', self.root / 'media', token='synthetic-accou_V9!7')
         app.router.lifespan_context = no_lifespan
         client = TestClient(app)
         client.__enter__()

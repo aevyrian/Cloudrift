@@ -38,10 +38,10 @@ respond({ work_id: '1234567890123456789', can_save: true, status, items: [], nex
 chooseCore(); const save = flatten(card).find(n => n.textContent === '后台大号：保存评论'); assert.ok(save);
 save.click(); assert.equal(calls.at(-1).method, 'POST'); assert.deepEqual(calls.at(-1).body, {action:'save',account_role:'primary',allow_primary:true});
 respond({}); await wait();
-respond({ work_id: '1234567890123456789', can_save: true, status: { ...status, operation: 'stopped', integrity: 'partial', total: 1 }, items: [{ id: '9', text: '<img onerror=alert(1)>', nickname: '作者', root_id: '', created_at: 0, likes: 0, reply_count: 1, attachments: [{ id: '10', kind: 'image', status: 'saved' }] }], next_offset: null }); await wait();
+respond({ work_id: '1234567890123456789', can_save: true, status: { ...status, operation: 'stopped', integrity: 'partial', total: 1 }, items: [{ id: '9', text: '<img onerror=alert(1)>', nickname: '作者', root_id: '', created_at: 0, likes: 0, reply_count: 1, attachments: [{ id: '10', kind: 'image', status: 'saved', url:'/api/comment-assets/10?exp=9999999999&sig=fixture' }] }], next_offset: null }); await wait();
 assert.ok(flatten(card).some(n => n.textContent === '<img onerror=alert(1)>'), '评论正文应为纯文本');
 assert.ok(flatten(card).some(n => n.textContent === '小号浏览器：继续保存'));
-assert.deepEqual(blobs, ['/api/comment-assets/10']);
+assert.deepEqual(blobs, ['/api/comment-assets/10?exp=9999999999&sig=fixture']);
 assert.ok(flatten(card).some(n => n.textContent.includes('回复')));
 flatten(card).find(n => n.textContent === '查看 1 条回复').click();
 assert.match(calls.at(-1).path, /root_id=9/);

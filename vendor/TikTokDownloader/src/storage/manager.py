@@ -625,11 +625,8 @@ class RecordManager:
         root = parameter.root.joinpath(
             name := parameter.CLEANER.filter_name(folder, "Data")
         )
-        self.compatible(
-            parameter.root,
-            root,
-            name,
-        )
+        if not getattr(parameter, "embedded", False):
+            self.compatible(parameter.root, root, name)
         root.mkdir(exist_ok=True)
         params = self.LoggerParams[type_]
         logger = (

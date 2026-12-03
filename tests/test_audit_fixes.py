@@ -1,3 +1,4 @@
+import time
 import ast
 import asyncio
 import sys
@@ -156,13 +157,13 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             core = Core(root, root / "data", root / "media")
             core.ready = True
             async def failed_download(*args, **kwargs):
-                directory = root / "media" / "作品" / "7431234567890123456"
+                directory = root / "media" / "作品" / "7000000000000000007"
                 directory.mkdir(parents=True)
                 (directory / "video.mp4").write_bytes(b"untrusted-output")
                 return False
             core.parser = SimpleNamespace(downloader=SimpleNamespace(recorder=SimpleNamespace(delete_id=AsyncMock()), run=failed_download))
             with self.assertRaisesRegex(RuntimeError, "下载"):
-                await core.download({"id": "7431234567890123456", "type": "视频", "downloads": "url"})
+                await core.download({"id": "7000000000000000007", "type": "视频", "downloads": "url"})
 
 
 class QueueTests(unittest.IsolatedAsyncioTestCase):
@@ -171,7 +172,7 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         from app.main import JobService
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / "data")
-            task = store.create_task("7431234567890123456", "detail")
+            task = store.create_task("7000000000000000007", "detail")
             core = SimpleNamespace(start=AsyncMock(), ready=True, error="")
             service = JobService(store, core, Path(tmp) / "media")
             service.retry_delay = 0
@@ -188,14 +189,18 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
             service.process_one = process_one
             await service.run()
             self.assertEqual(len(calls), 3)
-            self.assertEqual(store.task(task["id"])["status"], "interrupted")
+            recovered = store.task(task["id"])
+            self.assertEqual(recovered["status"], "queued")
+            self.assertEqual(recovered["retry_at"], 0)
+            self.assertEqual(recovered["interruption_count"], 1)
+            self.assertIn("上次运行中断", recovered["message"])
 
     async def test_health_detects_dead_worker(self):
         from fastapi.testclient import TestClient
         from app.main import make_app
         with tempfile.TemporaryDirectory() as tmp:
             core = SimpleNamespace(start=AsyncMock(), close=AsyncMock(), ready=True, error="")
-            app = make_app(Path(tmp) / "data", Path(tmp) / "media", token="test", core=core)
+            app = make_app(Path(tmp) / "data", Path(tmp) / "media", token="PrivateSample_93!Q3", core=core)
             with TestClient(app) as client:
                 self.assertTrue(client.get("/health").json()["worker_alive"])
                 async def stop():
@@ -221,7 +226,7 @@ class PermissionTests(unittest.TestCase):
             original = Path.chmod
             with patch.object(Path, "chmod", autospec=True, side_effect=original) as chmod:
                 core = SimpleNamespace(start=AsyncMock(), close=AsyncMock(), ready=True, error="")
-                make_app(root, Path(tmp) / "media", token="test", core=core)
+                make_app(root, Path(tmp) / "media", token="PrivateSample_93!Q3", core=core)
                 calls = [(call.args[0], call.args[1]) for call in chmod.call_args_list]
                 self.assertIn((root, 0o700), calls)
                 self.assertIn((core_dir, 0o700), calls)
@@ -251,6 +256,7 @@ class DownloadHeaderTests(unittest.IsolatedAsyncioTestCase):
     async def test_parameter_refresh_keeps_large_login_cookie_out_of_media_headers(self):
         from src.config.parameter import Parameter
         parameter = Parameter.__new__(Parameter)
+        parameter.embedded = False
         parameter.headers_download, parameter.headers_download_tiktok = {}, {}
         parameter.cookie_dict_tiktok, parameter.cookie_str_tiktok = {"tt_chain_token": "test-token"}, ""
         cookie = "sessionid=" + "test" * 3000

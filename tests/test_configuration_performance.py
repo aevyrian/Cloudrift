@@ -23,9 +23,9 @@ class ConfigurationPerformanceTests(unittest.IsolatedAsyncioTestCase):
             original_pause = store.pause_task
             calls = 0
 
-            def observe_pause(task_id):
+            def observe_pause(task_id, **kwargs):
                 nonlocal calls
-                result = original_pause(task_id)
+                result = original_pause(task_id, **kwargs)
                 calls += 1
                 if calls == 2:
                     second_pause.set()

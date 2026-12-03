@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 from app.core import Core, verified_files
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'vendor' / 'TikTokDownloader'))
-WORK_ID = '7682813070766825882'
+WORK_ID = '7000000000000000015'
 
 
 class LivePhotoTests(unittest.IsolatedAsyncioTestCase):

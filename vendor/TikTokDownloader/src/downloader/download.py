@@ -1,7 +1,13 @@
-from asyncio import Semaphore, create_task, gather
+from asyncio import CancelledError, Semaphore, create_task, gather, shield, to_thread
+from contextlib import AsyncExitStack, nullcontext
 from datetime import datetime
+from hashlib import sha256
+from io import open as open_file
+import os
+from os import fstat
 from pathlib import Path
 import re
+from sys import exc_info
 from time import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Callable, Union
@@ -33,6 +39,7 @@ from ..tools import (
     format_size,
 )
 from ..tools.error import MediaHTTPError, RequestBlocked
+from ..tools.session import stream_media
 from ..translation import _
 
 if TYPE_CHECKING:
@@ -50,6 +57,11 @@ __all__ = ["Downloader"]
 class Downloader:
     semaphore = Semaphore(MAX_WORKERS)
     media_blocked = None
+    partial_opener = None
+    disk_guard = None
+    disk_space_error = None
+    disk_low_errors = ()
+    verify_existing = None
     CONTENT_TYPE_MAP = {
         "image/png": "png",
         "image/jpeg": "jpeg",
@@ -68,6 +80,10 @@ class Downloader:
         server_mode: bool = False,
     ):
         self.cleaner = params.CLEANER
+        self.egress_gateway = getattr(params, "egress_gateway", None)
+        self.egress_purposes = getattr(params, "egress_purposes", None)
+        self.egress_denied = getattr(params, "egress_denied", ())
+        self.egress_network_errors = getattr(params, "egress_network_errors", ())
         self.client: "AsyncSession" = params.client
         self.client_tiktok: "AsyncSession" = params.client_tiktok
         self.headers: dict = params.headers_download
@@ -261,6 +277,8 @@ class Downloader:
         tiktok: bool = False,
         **kwargs,
     ) -> None:
+        if getattr(self, "egress_gateway", None) is not None:
+            raise DownloaderError("Live FFmpeg networking is disabled in embedded mode")
         if not data or not self.download:
             return
         download_command = []
@@ -400,7 +418,8 @@ class Downloader:
     ) -> tuple[Path, Path]:
         """生成文件的临时路径和目标路径"""
         root = self.create_detail_folder(root, name, folder_mode)
-        root.mkdir(exist_ok=True)
+        if self.partial_opener is None:
+            root.mkdir(exist_ok=True)
         cache = self.cache.joinpath(name)
         actual = root.joinpath(name)
         return cache, actual
@@ -413,9 +432,12 @@ class Downloader:
         return path.exists()
 
     async def is_skip(self, id_: str, path: Path) -> bool:
-        return await self.is_downloaded(id_) or path.is_symlink() or (
-            self.is_exists(path) and (not path.is_file() or path.stat().st_size > 0)
-        )
+        return await self.is_downloaded(id_) or self._existing(path)
+
+    def _existing(self, path: Path) -> bool:
+        if self.verify_existing is not None:
+            return self.verify_existing(path)
+        return path.is_symlink() or (self.is_exists(path) and (not path.is_file() or path.stat().st_size > 0))
 
     async def download_image(
         self,
@@ -453,8 +475,10 @@ class Downloader:
                 break
             p = actual_root.with_name(f"{name}_{index}.{suffix}")
             paths = (actual_root.with_name(f"{name}_{index}.{extension}") for extension in suffixes)
-            existing = next((path for path in paths if path.is_symlink()
-                             or (path.is_file() and path.stat().st_size > 0)), None)
+            existing = next((path for path in paths if (
+                self._existing(path) if self.verify_existing is not None else
+                path.is_symlink() or (path.is_file() and path.stat().st_size > 0)
+            )), None)
             if existing is not None:
                 self.log.info(
                     _("【{type}】{name}_{index} 文件已存在，跳过下载").format(
@@ -497,9 +521,9 @@ class Downloader:
         p = actual_root.with_name(f"{name}.{suffix}")
         paths = (actual_root.with_name(f"{name}.{extension}")
                  for extension in {suffix, "mp4", "m4v", "mov", "mkv", "webm"})
-        existing = next((path for path in paths if path.is_symlink() or
-                         (path.exists() and (not path.is_file() or path.stat().st_size > 0))), p)
-        if await self.is_skip(id_, existing):
+        existing = next((path for path in paths if self._existing(path)), None)
+        if existing is not None or await self.is_downloaded(id_):
+            existing = existing or p
             self.log.info(
                 _("【{type}】{name} 存在下载记录或文件已存在，跳过下载").format(
                     type=type_, name=name
@@ -631,7 +655,8 @@ class Downloader:
         async with semaphore or self.semaphore:
             if self.media_blocked is not None and self.media_blocked.is_set():
                 raise RequestBlocked("媒体服务器触发限流（HTTP 429）")
-            actual.parent.mkdir(parents=True, exist_ok=True)
+            if self.partial_opener is None:
+                actual.parent.mkdir(parents=True, exist_ok=True)
             temp = actual.with_name("." + actual.name + ".part")
             client = self.client_tiktok if tiktok else self.client
             response = None
@@ -639,31 +664,37 @@ class Downloader:
                 headers,
                 tiktok,
             )
-            self.__record_request_messages(
-                show,
-                url,
-                headers,
-            )
+            partial_stack = AsyncExitStack()
+            partial = None
+            resume = resume_path = None
             try:
                 # length, suffix = await self.__head_file(client, url, headers, suffix, )
-                position = self.__update_headers_range(
-                    headers,
-                    temp,
-                )
+                if self.partial_opener is not None:
+                    partial = await partial_stack.enter_async_context(open(temp, "ab", opener=self.partial_opener))
+                    part_info = fstat(partial.fileno())
+                    resume_path = temp.with_name(temp.name + ".resume")
+                    resume, position = await self._finish_io(self._read_checkpoint, resume_path, part_info)
+                    headers["Range"] = f"bytes={position}-"
+                else:
+                    position = self.__update_headers_range(headers, temp)
                 headers["Accept-Encoding"] = "identity"
-                response = await client.request(
-                    "GET",
-                    url,
-                    headers=headers,
-                    stream=True,
-                )
+                gateway = getattr(self, "egress_gateway", None)
+                if gateway is not None:
+                    response = await partial_stack.enter_async_context(stream_media(gateway, self.egress_purposes.MEDIA, url, headers, self.timeout))
+                else:
+                    response = await client.request("GET", url, headers=headers, stream=True)
+                    partial_stack.push_async_callback(response.aclose)
                 if response.status_code == 416:
                     raise CacheError(_("文件缓存异常，尝试重新下载"))
+                if gateway is not None and response.status_code >= 400:
+                    # Reuse the existing HTTP state/cooldown handling.
+                    raise HTTPError("Guarded media response returned an HTTP error")
                 response.raise_for_status()
                 length, suffix = self._extract_content(
                     response.headers,
                     suffix,
                 )
+                etag = self._entity_key(url, response) if partial is not None else None
                 if response.status_code == 200:
                     position = 0
                 elif response.status_code == 206:
@@ -674,6 +705,8 @@ class Downloader:
                     if start != position or not start <= end < total or (length and length != end - start + 1):
                         raise CacheError("续传偏移或响应长度不匹配，重新下载")
                     length = total
+                    if position and partial is not None and (length, etag) != resume[1:]:
+                        raise CacheError("续传媒体身份或总长度已变化，重新下载")
                 else:
                     raise CacheError("下载响应不是 200 或 206")
                 self._record_response(
@@ -699,6 +732,8 @@ class Downloader:
                             position,
                             count,
                             progress,
+                            partial=partial,
+                            checkpoint=(resume_path, etag, resume is not None) if partial is not None else None,
                         )
                     case 0:
                         return False
@@ -706,7 +741,11 @@ class Downloader:
                         return False
                     case _:
                         raise DownloaderError
-            except HTTPError as e:
+            except getattr(self, "egress_denied", ()):
+                raise
+            except self.disk_low_errors:
+                raise
+            except HTTPError:
                 code = response.status_code if response is not None else '未知'
                 if code == 429 and self.media_blocked is not None:
                     self.media_blocked.set()
@@ -716,37 +755,112 @@ class Downloader:
                 self.last_error = f'媒体服务器返回 HTTP {code}'
                 if code in (403, 429):
                     self.last_error += '，可能是地址过期、访问限制或请求过多，请稍后重试并检查Cookie'
-                self.log.warning(
-                    _("响应码异常: {error_repr}").format(error_repr=repr(e))
-                )
+                self.log.warning(f"Media GET HTTP {code}")
                 self.console.warning(
                     _(
                         "如果 TikTok 平台作品下载功能异常，请检查配置文件中 browser_info_tiktok 的 device_id 参数！"
                     ),
                 )
                 return False
-            except RequestException as e:
+            except (RequestException, *getattr(self, "egress_network_errors", ())) as e:
                 self.last_error = f'媒体网络连接失败（{type(e).__name__}）'
-                self.log.warning(_("网络异常: {error_repr}").format(error_repr=repr(e)))
+                self.log.warning(self.last_error)
                 return False
             except CacheError as e:
                 self.last_error = '媒体续传校验失败，请重试'
-                self.delete(temp)
+                try:
+                    if partial is not None:
+                        await partial.truncate(0)
+                    else:
+                        self.delete(temp)
+                except OSError as error:
+                    return self._write_failed(error)
                 self.log.error(str(e))
                 return False
+            except OSError as e:
+                return self._write_failed(e)
             except Exception as e:
-                self.last_error = f'媒体写入失败（{type(e).__name__}），请检查磁盘空间和目录权限'
-                self.log.error(
-                    _(
-                        "下载文件时发生预期之外的错误，请向作者反馈，错误信息: {error}"
-                    ).format(error=repr(e)),
-                )
-                self.log.error(f"URL: {url}", False)
-                self.log.error(f"Headers: {headers}", False)
-                return False
+                return self._write_failed(e)
             finally:
-                if response is not None:
-                    await response.aclose()
+                pending = exc_info()[1]
+                try:
+                    await partial_stack.aclose()
+                except OSError as e:
+                    if not isinstance(pending, (CancelledError, *self.disk_low_errors)):
+                        self._write_failed(e)
+                        raise
+
+    def _write_failed(self, error):
+        if isinstance(error, OSError) and self.disk_space_error is not None:
+            self.disk_space_error(error)
+        self.last_error = f'媒体写入失败（{type(error).__name__}），请检查磁盘空间和目录权限'
+        self.log.error(self.last_error)
+        return False
+
+    async def _write_block(self, file, buffer):
+        if self.disk_guard is not None:
+            await to_thread(self.disk_guard, len(buffer))
+        if await file.write(buffer) != len(buffer):
+            raise OSError("Incomplete media write")
+
+    @staticmethod
+    def _entity_key(url, response):
+        etag = response.headers.get("ETag", "")
+        if re.fullmatch(r'"[^"\r\n]{1,512}"', etag):
+            return sha256(repr((url, response.url, etag)).encode()).hexdigest()
+        return None
+
+    @staticmethod
+    def _part_id(info):
+        return f"{info.st_dev}:{info.st_ino}"
+
+    def _read_checkpoint(self, path, info):
+        try:
+            with open_file(path, "rb", opener=self.partial_opener) as marker:
+                record = marker.read(320).split(b":")
+        except FileNotFoundError:
+            return None, 0
+        try:
+            device, inode, size, total, key, checksum = record
+            position, length = int(size), int(total)
+            if (device + b":" + inode == self._part_id(info).encode()
+                    and 0 < position < length and position <= info.st_size
+                    and sha256(b":".join(record[:-1])).hexdigest().encode() == checksum
+                    and re.fullmatch(rb"[0-9a-f]{64}", key)):
+                return (position, length, key.decode("ascii")), position
+        except ValueError:
+            pass
+        return (), 0
+
+    def _write_checkpoint(self, path, info, length=0, key=None):
+        with open_file(path, "wb", opener=self.partial_opener) as marker:
+            if key is not None:
+                payload = f"{self._part_id(info)}:{info.st_size}:{length}:{key}".encode()
+                marker.write(payload + b":" + sha256(payload).hexdigest().encode())
+            marker.flush()
+            os.fsync(marker.fileno())
+
+    async def _checkpoint_prefix(self, file, path, info, length, key):
+        if key is not None and 0 < info.st_size < length:
+            await self._finish_io(os.fsync, file.fileno())
+            await self._finish_io(self._write_checkpoint, path, info, length, key)
+
+    @staticmethod
+    async def _finish_io(function, *args):
+        # Do not let cancellation release a descriptor or lease while its I/O is running.
+        task = create_task(to_thread(function, *args))
+        try:
+            return await shield(task)
+        except CancelledError:
+            while not task.done():
+                try:
+                    await shield(task)
+                except CancelledError:
+                    continue
+                except Exception:
+                    break
+            task.exception()
+            raise
 
     async def download_file(
         self,
@@ -759,6 +873,9 @@ class Downloader:
         position: int,
         count: SimpleNamespace,
         progress: Progress,
+        *,
+        partial=None,
+        checkpoint=None,
     ) -> bool:
         task_id = progress.add_task(
             beautify_string(show, self.truncate),
@@ -767,47 +884,57 @@ class Downloader:
         )
         try:
             buffer = bytearray()
-            async with open(cache, "ab" if position else "wb") as f:
+            async with (nullcontext(partial) if partial is not None else open(cache, "ab" if position else "wb")) as f:
+                if checkpoint is not None:
+                    marker, entity, had_marker = checkpoint
+                    if not position and had_marker:
+                        # Never leave a durable checkpoint pointing at a new entity's bytes.
+                        await self._finish_io(self._write_checkpoint, marker, None)
+                    if fstat(f.fileno()).st_size != position:
+                        await f.truncate(position)
+                elif partial is not None and not position:
+                    await f.truncate(0)
                 async for chunk in response.aiter_content(self.chunk):
                     buffer.extend(chunk)
                     if len(buffer) >= self.WRITE_BUFFER_SIZE:
-                        await f.write(bytes(buffer))
+                        await self._write_block(f, buffer)
                         buffer.clear()
+                        if checkpoint is not None and entity is not None:
+                            await f.flush()
+                            await self._checkpoint_prefix(f, marker, fstat(f.fileno()), content, entity)
                     progress.update(task_id, advance=len(chunk))
                 if buffer:
-                    await f.write(bytes(buffer))
-                progress.remove_task(task_id)
-        except RequestException as e:
+                    await self._write_block(f, buffer)
+                await f.flush()
+                info = fstat(f.fileno())
+                if content <= 0 or info.st_size != content:
+                    if checkpoint is not None:
+                        await self._checkpoint_prefix(f, marker, info, content, entity)
+                    self.last_error = '媒体长度不完整或服务器未提供可核对长度，保留断点文件'
+                    self.log.warning("下载文件长度不匹配或无法确认，保留临时文件以便重试")
+                    await self.recorder.delete_id(id_)
+                    return False
+                await self._finish_io(os.fsync, f.fileno())
+        except (RequestException, *getattr(self, "egress_network_errors", ())) as e:
             self.last_error = f'传输中断（{type(e).__name__}），保留断点文件，可稍后重试'
-            progress.remove_task(task_id)
             self.log.warning(
-                _("{show} 下载中断，错误信息：{error}").format(show=show, error=e)
+                _("{show} 下载中断，错误信息：{error}").format(show=show, error=type(e).__name__)
             )
             # self.delete_file(cache)
             await self.recorder.delete_id(id_)
             return False
-        if content <= 0 or cache.stat().st_size != content:
-            self.last_error = '媒体长度不完整或服务器未提供可核对长度，保留断点文件'
-            self.log.warning("下载文件长度不匹配或无法确认，保留临时文件以便重试")
-            await self.recorder.delete_id(id_)
-            return False
-        self.save_file(cache, actual)
+        finally:
+            progress.remove_task(task_id)
+        if partial is None:
+            self.save_file(cache, actual)
+        else:
+            await partial.close()
+            await self._finish_io(self.save_file, cache, actual, info)
         self.log.info(_("{show} 文件下载成功").format(show=show))
         self.log.info(f"文件路径 {actual.resolve()}", False)
         await self.recorder.update_id(id_)
         self.add_count(show, id_, count)
         return True
-
-    def __record_request_messages(
-        self,
-        show: str,
-        url: str,
-        headers: dict,
-    ):
-        self.log.info(f"{show} URL: {url}", False)
-        # 请求头脱敏处理，不记录 Cookie
-        desensitize = {k: v for k, v in headers.items() if k != "Cookie"}
-        self.log.info(f"{show} Headers: {desensitize}", False)
 
     def __adapter_headers(
         self,
@@ -816,7 +943,7 @@ class Downloader:
         *args,
         **kwargs,
     ) -> dict:
-        return (headers or self.headers_tiktok if tiktok else self.headers).copy()
+        return (headers if headers is not None else (self.headers_tiktok if tiktok else self.headers)).copy()
 
     @staticmethod
     def add_count(show: str, id_: str, count: SimpleNamespace):
@@ -870,7 +997,8 @@ class Downloader:
             case _:
                 raise DownloaderError
         folder = self.root.joinpath(folder_name)
-        folder.mkdir(exist_ok=True)
+        if self.partial_opener is None:
+            folder.mkdir(exist_ok=True)
         return folder
 
     def generate_detail_name(self, data: dict) -> str:
@@ -961,9 +1089,7 @@ class Downloader:
         show: str,
         length: int,
     ) -> None:
-        self.log.info(f"{show} Response URL: {response.url}", False)
         self.log.info(f"{show} Response Code: {response.status_code}", False)
-        self.log.info(f"{show} Response Headers: {response.headers}", False)
         self.log.info(
             f"{show} 文件大小 {format_size(length)}",
             False,
@@ -976,10 +1102,11 @@ class Downloader:
         headers: dict,
         suffix: str,
     ) -> tuple[int, str]:
-        response = await client.head(
-            url,
-            headers=headers,
-        )
+        if getattr(self, "egress_gateway", None) is not None:
+            response = await self.egress_gateway.request(
+                self.egress_purposes.MEDIA, "HEAD", url, headers=headers, timeout=self.timeout)
+        else:
+            response = await client.head(url, headers=headers)
         if response.status_code == 405:
             return 0, suffix
         response.raise_for_status()

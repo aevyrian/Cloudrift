@@ -1,0 +1,8 @@
+
+.b-fav-tile-action { width: 30px; min-height: 30px; background: transparent; }
+.b-fav-tile-action .icon { width: 16px; height: 16px; }
+.b-author-link { font-weight: 650; text-align: left; overflow-wrap: anywhere; }
+.b-author-link:hover { text-decoration: underline; }
+@media (max-width: 768px) {
+  .b-fav-tile-action { width: 38px; min-height: 38px; }
+}

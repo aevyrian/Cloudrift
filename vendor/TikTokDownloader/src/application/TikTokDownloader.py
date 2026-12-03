@@ -1,4 +1,5 @@
-from asyncio import CancelledError, run
+from asyncio import CancelledError, create_task, run, sleep as async_sleep
+from contextlib import suppress
 from threading import Event, Thread
 from time import sleep
 
@@ -56,22 +57,35 @@ class TikTokDownloader:
     LINE = ">" * WIDTH
 
     def __init__(
-        self,
+        self, *, embedded=False, settings_root=None, egress_gateway=None,
+        egress_purposes=None, egress_denied=(), egress_network_errors=(),
+        runtime_secrets=None, secret_registry=None, bootstrap_registry=None, log_sanitizer=None,
+        service_mode: bool = False,
     ):
-        self.rename_compatible()
-        self.console = ColorfulConsole(
-            debug=self.VERSION_BETA,
-        )
+        self.embedded = embedded
+        self.service_mode = service_mode
+        self.egress_options = dict(egress_gateway=egress_gateway, egress_purposes=egress_purposes,
+                                   egress_denied=egress_denied, egress_network_errors=egress_network_errors,
+                                   secret_registry=secret_registry, bootstrap_registry=bootstrap_registry)
+        self.runtime_secrets = dict(runtime_secrets or {})
+        if embedded and (egress_gateway is None or egress_purposes is None):
+            raise ValueError("Embedded mode requires an egress gateway")
+        if not embedded:
+            self.rename_compatible()
+        root = settings_root if embedded and settings_root is not None else VOLUME
+        self.console = ColorfulConsole(debug=self.VERSION_BETA and not embedded,
+                                       log_sanitizer=log_sanitizer)
         self.logger = None
         self.recorder = None
-        self.settings = Settings(VOLUME, self.console)
+        self.settings = Settings(root, self.console, embedded=embedded)
         self.event_cookie = Event()
         self.cookie = Cookie(self.settings, self.console)
         self.params_task = None
+        self.embedded_refresh_task = None
         self.parameter = None
         self.running = True
         self.run_command = None
-        self.database = Database()
+        self.database = Database(root)
         self.config = None
         self.option = None
         self.__function_menu = None
@@ -95,14 +109,20 @@ class TikTokDownloader:
 
     async def __aenter__(self):
         await self.database.__aenter__()
-        await self.read_config()
+        try:
+            await self.read_config()
+        except BaseException:
+            await self.database.close()
+            raise
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.__stop_embedded_refresh()
         await self.database.__aexit__(exc_type, exc_val, exc_tb)
         if self.parameter:
             await self.parameter.close_client()
             self.close()
+            self.parameter.logger.close()
 
     def __update_menu(self):
         options = {
@@ -237,6 +257,8 @@ class TikTokDownloader:
         self.logger = {1: LoggerManager, 0: BaseLogger}[self.config["Logger"]]
 
     async def check_update(self):
+        if self.embedded:
+            raise DownloaderError("Update checks are unavailable in embedded mode")
         try:
             response = get(
                 RELEASES,
@@ -408,21 +430,33 @@ class TikTokDownloader:
         )
 
     async def check_settings(self, restart=True):
-        if restart:
+        if restart and self.parameter is not None:
+            await self.__stop_embedded_refresh()
             await self.parameter.close_client()
+            self.parameter.logger.close()
+        config = self.settings.read()
+        if self.embedded:
+            config.update({key: self.runtime_secrets[key] for key in self.settings.SECRET_KEYS
+                           if key in self.runtime_secrets})
+            config["tiktok_platform"] = False
         self.parameter = Parameter(
             self.settings,
             self.cookie,
             logger=self.logger,
             console=self.console,
-            **self.settings.read(),
+            **config,
+            **self.egress_options,
             recorder=self.recorder,
         )
-        MigrateFolder(self.parameter).compatible()
+        if not self.embedded:
+            MigrateFolder(self.parameter).compatible()
         self.parameter.set_headers_cookie()
-        self.restart_cycle_task(
-            restart,
-        )
+        if self.embedded:
+            await self.parameter.update_params()
+            if self.parameter.douyin_platform and (self.parameter.cookie_str or self.parameter.cookie_dict):
+                self.embedded_refresh_task = create_task(self.__refresh_embedded_params())
+        else:
+            self.restart_cycle_task(restart)
         # await self.parameter.update_params_offline()
         if not restart:
             self.run_command = self.parameter.run_command.copy()
@@ -436,6 +470,22 @@ class TikTokDownloader:
         )
         if await self.disclaimer():
             await self.main_menu(safe_pop(self.run_command))
+
+    async def __stop_embedded_refresh(self):
+        if self.embedded_refresh_task is not None:
+            task, self.embedded_refresh_task = self.embedded_refresh_task, None
+            task.cancel()
+            with suppress(CancelledError):
+                await task
+
+    async def __refresh_embedded_params(self):
+        while True:
+            await async_sleep(COOKIE_UPDATE_INTERVAL)
+            try:
+                await self.parameter.update_params()
+            except Exception as exc:
+                self.parameter.logger.warning(f"Embedded bootstrap stopped ({type(exc).__name__})")
+                return
 
     def periodic_update_params(self):
         async def inner():
@@ -462,7 +512,7 @@ class TikTokDownloader:
 
     def close(self):
         self.event_cookie.set()
-        if self.parameter.folder_mode:
+        if not self.service_mode and not self.embedded and self.parameter.folder_mode:
             remove_empty_directories(self.parameter.ROOT)
             remove_empty_directories(self.parameter.root)
         self.parameter.logger.info(_("正在关闭程序"))

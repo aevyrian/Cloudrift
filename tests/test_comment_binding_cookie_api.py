@@ -17,7 +17,7 @@ class CookieBindingApiTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.app = make_app(root / 'data', root / 'media', token='synthetic-key')
+        self.app = make_app(root / 'data', root / 'media', token='synthetic-key_V9!7')
         self.app.router.lifespan_context = no_lifespan
         self.client = TestClient(self.app)
         self.client.__enter__()
@@ -26,7 +26,7 @@ class CookieBindingApiTests(unittest.TestCase):
         self.primary = 'uid_tt=synthetic-main; sessionid=synthetic-main-session'
         self.secondary = 'uid_tt=synthetic-small; sessionid=synthetic-small-session'
         self.store.set_setting('cookie', self.primary)
-        self.headers = {'Authorization': 'Bearer synthetic-key'}
+        self.headers = {'Authorization': 'Bearer synthetic-key_V9!7'}
 
     def submit(self, body):
         response = self.client.post('/api/comment-accounts/secondary-cookie', headers=self.headers, json=body)

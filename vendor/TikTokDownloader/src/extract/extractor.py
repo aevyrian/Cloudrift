@@ -3,7 +3,7 @@ from json import dumps
 from time import localtime, strftime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from curl_cffi.requests.exceptions import HTTPError, RequestException
 
@@ -32,6 +32,8 @@ from ..custom import (
     condition_filter,
 )
 from ..tools import DownloaderError, Retry
+from ..tools.error import RequestBlocked
+from ..tools.session import stream_media
 from ..translation import _
 
 if TYPE_CHECKING:
@@ -82,6 +84,11 @@ class Extractor:
         self.download = params.download
         self.original_quality: bool = params.original_quality
         self.client = params.client
+        self.egress_gateway = getattr(params, "egress_gateway", None)
+        self.egress_purposes = getattr(params, "egress_purposes", None)
+        self.egress_denied = getattr(params, "egress_denied", ())
+        self.egress_network_errors = getattr(params, "egress_network_errors", ())
+        self.timeout = getattr(params, "timeout", 10)
         self.max_retry = params.max_retry
         self.type: dict = {
             "batch": self.__batch,
@@ -102,7 +109,7 @@ class Extractor:
                 "uid": data["uid"],
             }
         except (KeyError, TypeError):
-            self.log.error(_("提取账号信息失败: {data}").format(data=data))
+            self.log.error(_("提取账号信息失败"))
             return {}
 
     def get_user_info_tiktok(self, data: dict) -> dict:
@@ -113,7 +120,7 @@ class Extractor:
                 "uid": data["user"]["id"],
             }
         except (KeyError, TypeError):
-            self.log.error(_("提取账号信息失败: {data}").format(data=data))
+            self.log.error(_("提取账号信息失败"))
             return {}
 
     @staticmethod
@@ -559,7 +566,7 @@ class Extractor:
                 bitrate_size = bit_rate[-1][2]
         except AttributeError:
             self.log.error(
-                f"视频下载地址解析失败: {data}",
+                "视频下载地址解析失败",
                 False,
             )
             height = self.safe_extract(
@@ -589,36 +596,35 @@ class Extractor:
 
     @Retry.retry
     async def __request_video_size(self, url: str) -> tuple[int, str] | None:
-        content_range = None
         try:
-            response = await self.client.get(
-                url,
-                headers={"Range": "bytes=0-0"},
-            )
-            # await wait()
-            response.raise_for_status()
-            content_range = response.headers.get("Content-Range", "")
-            if (
-                len(
-                    r := content_range.rsplit(
-                        "/",
-                    )
-                )
-                != 2
-            ):
-                raise ValueError
-            size = int(r[-1])
-            return size, response.url
+            headers = {"Range": "bytes=0-0", "Accept-Encoding": "identity"}
+            if self.egress_gateway is not None:
+                # Never buffer a full video when the upstream ignores Range.
+                async with stream_media(self.egress_gateway, self.egress_purposes.MEDIA, url, headers, self.timeout) as response:
+                    return self.__video_probe_result(response, guard_rate_limit=True)
+            response = await self.client.get(url, headers=headers)
+            return self.__video_probe_result(response)
+        except self.egress_denied:
+            raise
         except HTTPError:
             return -1, ""
         except ValueError:
-            self.log.warning("解析最高质量下载链接失败！")
-            self.log.warning(f"Url: {url}, Content-Range: {content_range}", False)
+            self.log.warning("解析最高质量下载链接失败")
             return -1, ""
-        except RequestException as e:
-            self.log.warning("获取最高质量下载链接失败！")
-            self.log.warning(f"Url: {url}, Error: {e}", False)
+        except (RequestException, *self.egress_network_errors) as exc:
+            self.log.warning(f"Media probe failed ({type(exc).__name__})")
             return None
+
+    @staticmethod
+    def __video_probe_result(response, guard_rate_limit=False):
+        if guard_rate_limit and response.status_code == 429:
+            raise RequestBlocked("原画探测触发限流（HTTP 429）")
+        if response.status_code != 206:
+            return -1, ""
+        prefix, _, total = response.headers.get("Content-Range", "").partition("/")
+        if prefix != "bytes 0-0" or not total.isascii() or not total.isdecimal() or int(total) < 1:
+            raise ValueError
+        return int(total), response.url
 
     def __extract_video_info_tiktok(
         self,
@@ -690,7 +696,7 @@ class Extractor:
             )
         except AttributeError:
             self.log.error(
-                f"视频下载地址解析失败: {data}",
+                "视频下载地址解析失败",
                 False,
             )
             height = self.safe_extract(
@@ -1366,7 +1372,7 @@ class Extractor:
         # elif d := self.safe_extract(data, "common_aladdin"):
         #     pass
         else:
-            self.log.error(f"Unreported search results: {data}", False)
+            self.log.error("Unreported search results", False)
 
     async def __search_user(
         self,
@@ -1627,4 +1633,4 @@ class Extractor:
 
     @staticmethod
     def generate_original_quality_url(uri: str) -> str:
-        return f"https://www.douyin.com/aweme/v1/play/?video_id={uri}&ratio=default"
+        return "https://www.douyin.com/aweme/v1/play/?" + urlencode({"video_id": uri, "ratio": "default"})

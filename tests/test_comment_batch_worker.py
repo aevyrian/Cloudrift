@@ -22,9 +22,9 @@ class CommentBatchApiTests(unittest.TestCase):
     def test_auth_validation_cache_and_startup_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            app = make_app(root / 'data', root / 'media', token='test-batch-key')
+            app = make_app(root / 'data', root / 'media', token='test-batch-key_V9!7')
             app.router.lifespan_context = no_lifespan
-            auth = {'Authorization': 'Bearer test-batch-key'}
+            auth = {'Authorization': 'Bearer test-batch-key_V9!7'}
             batch = 'b' * 32
             start = '/api/authors/author/comment-batches'
             body = {'channel': 'core', 'allow_primary': True, 'request_id': 'a' * 32}
@@ -37,7 +37,7 @@ class CommentBatchApiTests(unittest.TestCase):
             with TestClient(app) as client:
                 for method, url, payload in routes:
                     with self.subTest(url=url):
-                        response = client.request(method, url, params={'token': 'test-batch-key'}, json=payload)
+                        response = client.request(method, url, params={'token': 'test-batch-key_V9!7'}, json=payload)
                         self.assertEqual(response.status_code, 401)
                         self.assertIn('no-store', response.headers['cache-control'])
                 for url, payload in [(start, {**body, 'allow_primary': 'true'}),
@@ -84,7 +84,7 @@ class CommentBatchWorkerTests(unittest.IsolatedAsyncioTestCase):
             setup_comment_accounts(store)
             store.set_setting('comment_channel', 'core')
             store.save_author('author', 'https://www.douyin.com/user/SEC_user_123', '作者')
-            for work in ('7431234567890123456', '7431234567890123457'):
+            for work in ('7000000000000000007', '7000000000000000008'):
                 store.save_work({'id': work, 'sec_uid': 'SEC_user_123'}, ['video.mp4'])
             core = FakeCore()
             service = JobService(store, core, root / 'media')

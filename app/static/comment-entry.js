@@ -50,6 +50,7 @@
       if (!/^\d{19}$/.test(result.work.work_id || '') || !/^[a-f0-9]{32}$/.test(result.work.token || '') || !/^[a-f0-9]{32}$/.test(id)) throw new Error('浏览器任务地址无效，请停止后重试。');
       return `https://www.douyin.com/video/${result.work.work_id}#library-comments=${result.work.token}&library-comment-batch=${id}`;
     }
+    // The fragment carries only the current work handoff, never a Sender credential.
     async function readBrowser(batch) { return browserURL(await api(`/api/comment-batches/${batch.id}/browser`), batch.id); }
     function schedule() {
       clearTimeout(timer); timer = null;
