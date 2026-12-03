@@ -530,9 +530,10 @@ class PublishTests(Fixture, unittest.IsolatedAsyncioTestCase):
 
         with patch.object(os, 'link', replace_before_link), patch.object(
                 os, 'supports_dir_fd', os.supports_dir_fd | {replace_before_link}):
-            with self.assertRaisesRegex(RuntimeError, '发生变化'):
+            with self.assertRaisesRegex(RuntimeError, '无法安全发布.*已保留原件'):
                 _publish_download(self.media, directory, stage, identity, partial, staged, opened)
         self.assertEqual((directory / staged.name).read_bytes(), b'validated payload')
+        self.assertEqual(displaced.read_bytes(), b'validated payload')
         self.assertEqual(partial.read_bytes(), b'unrelated payload')
 
     async def test_core_uses_controlled_opener_for_vendored_stage_writes(self):

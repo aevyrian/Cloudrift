@@ -223,16 +223,23 @@ class PermissionTests(unittest.TestCase):
             core_dir.mkdir(parents=True)
             cookie_file = core_dir / "settings.json"
             cookie_file.write_text('{"cookie":"test-only"}', encoding="utf-8")
+            if os.name == "posix":
+                root.chmod(0o755)
+                core_dir.chmod(0o755)
+                cookie_file.chmod(0o644)
             original = Path.chmod
             with patch.object(Path, "chmod", autospec=True, side_effect=original) as chmod:
                 core = SimpleNamespace(start=AsyncMock(), close=AsyncMock(), ready=True, error="")
                 make_app(root, Path(tmp) / "media", token="PrivateSample_93!Q3", core=core)
-                calls = [(call.args[0], call.args[1]) for call in chmod.call_args_list]
-                self.assertIn((root, 0o700), calls)
-                self.assertIn((core_dir, 0o700), calls)
-                self.assertIn((cookie_file, 0o600), calls)
-                self.assertIn((root / "library.sqlite3", 0o600), calls)
+                if not (hasattr(os, "fchmod") and hasattr(os, "O_NOFOLLOW")):
+                    calls = [(call.args[0], call.args[1]) for call in chmod.call_args_list]
+                    self.assertIn((root, 0o700), calls)
+                    self.assertIn((core_dir, 0o700), calls)
+                    self.assertIn((cookie_file, 0o600), calls)
+                    self.assertIn((root / "library.sqlite3", 0o600), calls)
             if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE((root / "library.sqlite3").stat().st_mode), 0o600)
                 for path in root.rglob("*"):
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700 if path.is_dir() else 0o600)
 

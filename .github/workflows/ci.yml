@@ -39,13 +39,17 @@ jobs:
           node --check app/static/app.js
       - name: Package source
         run: |
-          version="$(python tools/package_image.py --version)"
-          echo "CLOUDRIFT_VERSION=$version" >> "$GITHUB_ENV"
-          python tools/package_image.py --source-only
+          context="$RUNNER_TEMP/cloudrift-context"
+          version="$(python tools/package_image.py --ref "$GITHUB_SHA" --version)"
           python tools/check_release_privacy.py --git-tree "$GITHUB_SHA"
-          python tools/package_image.py --ref "$GITHUB_SHA" --docker-context "$RUNNER_TEMP/cloudrift-context"
+          python tools/package_image.py --ref "$GITHUB_SHA" --source-only
+          python tools/check_release_privacy.py --archive "dist/cloudrift-v$version-source.zip"
+          python tools/package_image.py --ref "$GITHUB_SHA" --docker-context "$context"
+          python tools/check_release_privacy.py --directory "$context"
+          echo "CLOUDRIFT_VERSION=$version" >> "$GITHUB_ENV"
+          echo "COMPOSE_FILE=$context/docker-compose.yml" >> "$GITHUB_ENV"
       - name: Build clean Linux amd64 image
-        run: docker compose -f "$RUNNER_TEMP/cloudrift-context/docker-compose.yml" build
+        run: docker compose build
       - name: Verify fresh container startup
         run: |
           docker compose up -d --no-build
@@ -75,6 +79,10 @@ jobs:
         shell: bash
         if: github.event_name != 'pull_request'
         run: |
+          if ! python tools/verify_ffmpeg_source.py; then
+            echo "::warning::Skipping image artifact because the matching FFmpeg source has not been verified"
+            exit 0
+          fi
           release="cloudrift-v${CLOUDRIFT_VERSION}"
           docker save "cloudrift:$CLOUDRIFT_VERSION" | gzip > "dist/$release-linux-amd64.tar.gz"
           cd dist

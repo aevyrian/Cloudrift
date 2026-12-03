@@ -288,6 +288,7 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
 
     @unittest.skipIf(os.name=='nt','Requires POSIX rename of an open stream; run on Linux NAS')
     async def test_progressive_playback_before_atomic_cache_completion(self):
+        self.cache.limit = 16 * 1024  # Retain the 9 KiB fixture after the stream releases its pin.
         gate=asyncio.Event();started=asyncio.Event()
         async def encode(path,temporary,record):
             temporary.write_bytes(b'a'*8192);started.set();await gate.wait()
