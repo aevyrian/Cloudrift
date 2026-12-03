@@ -1,6 +1,7 @@
+from json import dumps
 from pathlib import Path
 from shutil import move
-from time import localtime, strftime
+from time import localtime, strftime, time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Type
 
@@ -18,6 +19,7 @@ from ..custom import (
     PARAMS_HEADERS_TIKTOK,
     QRCODE_HEADERS,
     TIMEOUT,
+    USERAGENT,
     VOLUME,
 )
 from ..encrypt import (
@@ -41,6 +43,7 @@ from ..tools import (
     create_client,
     get_ua_sync,
     load_objects_from_external_py,
+    request_params,
 )
 from ..translation import _
 
@@ -114,16 +117,34 @@ class Parameter:
         timeout=10,
         douyin_platform=True,
         tiktok_platform=True,
+        egress_gateway=None,
+        egress_purposes=None,
+        egress_denied=(),
+        egress_network_errors=(),
+        secret_registry=None,
+        bootstrap_registry=None,
         **kwargs,
     ):
+        self.embedded = settings.embedded
+        self.egress_gateway = egress_gateway
+        self.egress_purposes = egress_purposes
+        self.egress_denied = egress_denied
+        self.egress_network_errors = egress_network_errors
+        self.secret_registry = secret_registry
+        self.bootstrap_registry = bootstrap_registry
+        self.douyin_api_params = API.params.copy() if self.embedded else API.params
+        self.tiktok_api_params = APITikTok.params.copy() if self.embedded else APITikTok.params
+        if self.embedded:
+            for params in (self.douyin_api_params, self.tiktok_api_params):
+                params.update(msToken="", uifid="", webid="")
         self.settings = settings
         self.cookie_object = cookie_object
-        self.ROOT = VOLUME  # 项目根路径
-        self.cache = VOLUME.joinpath("Cache")  # 缓存路径
-        self.logger = logger(VOLUME, console)
+        self.ROOT = settings.root if self.embedded else VOLUME  # 项目根路径
+        self.cache = self.ROOT.joinpath("Cache")  # 缓存路径
+        self.logger = logger(self.ROOT, console, log_sanitizer=getattr(console, "log_sanitizer", None))
         self.logger.run()
-        self.douyin_params, self.tiktok_params = self.check_objects_from_external_py(
-            console
+        self.douyin_params, self.tiktok_params = (
+            (DouYinParams(), TikTokParams()) if self.embedded else self.check_objects_from_external_py(console)
         )
         self.console = console
         self.recorder = recorder
@@ -132,12 +153,12 @@ class Parameter:
         self.ms_token_tiktok = ""
 
         self.headers = DATA_HEADERS | {"x-tt-argus": "1"}
-        self.headers_tiktok = DATA_HEADERS_TIKTOK
-        self.headers_download = DOWNLOAD_HEADERS
-        self.headers_download_tiktok = DOWNLOAD_HEADERS_TIKTOK
-        self.headers_params = PARAMS_HEADERS
-        self.headers_params_tiktok = PARAMS_HEADERS_TIKTOK
-        self.headers_qrcode = QRCODE_HEADERS
+        self.headers_tiktok = DATA_HEADERS_TIKTOK.copy() if self.embedded else DATA_HEADERS_TIKTOK
+        self.headers_download = DOWNLOAD_HEADERS.copy() if self.embedded else DOWNLOAD_HEADERS
+        self.headers_download_tiktok = DOWNLOAD_HEADERS_TIKTOK.copy() if self.embedded else DOWNLOAD_HEADERS_TIKTOK
+        self.headers_params = PARAMS_HEADERS.copy() if self.embedded else PARAMS_HEADERS
+        self.headers_params_tiktok = PARAMS_HEADERS_TIKTOK.copy() if self.embedded else PARAMS_HEADERS_TIKTOK
+        self.headers_qrcode = QRCODE_HEADERS.copy() if self.embedded else QRCODE_HEADERS
 
         self.accounts_urls: list[SimpleNamespace] = self.check_urls_params(
             accounts_urls
@@ -200,8 +221,8 @@ class Parameter:
             "impersonate",
             IMPERSONATE,
         )
-        self.user_agent = get_ua_sync(self.impersonate)
-        self.user_agent_tiktok = get_ua_sync(self.impersonate_tiktok)
+        self.user_agent = USERAGENT if self.embedded else get_ua_sync(self.impersonate)
+        self.user_agent_tiktok = USERAGENT if self.embedded else get_ua_sync(self.impersonate_tiktok)
         self.browser_info = self.merge_browser_info(
             browser_info,
             {},
@@ -219,19 +240,11 @@ class Parameter:
             enable=self.douyin_platform,
         )
         self.proxy_tiktok: str | None = self.__check_proxy_tiktok(proxy_tiktok)
-        self.client = create_client(
-            timeout=self.timeout,
-            proxy=self.proxy,
-            impersonate=self.impersonate,
-        )
-        self.client_tiktok = create_client(
-            timeout=self.timeout,
-            proxy=self.proxy_tiktok,
-            impersonate=self.impersonate_tiktok,
-        )
+        self.client = self.client_tiktok = None
+        if not self.embedded:
+            self.__init_clients()
 
         self.__generate_folders()
-
         # self.__URLS_PARAMS = {
         #     "accounts_urls": None,
         #     "accounts_urls_tiktok": None,
@@ -268,10 +281,18 @@ class Parameter:
             "douyin_platform": self.check_bool_true,
             "tiktok_platform": self.check_bool_true,
         }
-        # self.__BROWSER_INFO = {
-        #     "browser_info": None,
-        #     "browser_info_tiktok": None,
-        # }
+
+    def __init_clients(self):
+        self.client = create_client(
+            timeout=self.timeout,
+            proxy=self.proxy,
+            impersonate=self.impersonate,
+        )
+        self.client_tiktok = create_client(
+            timeout=self.timeout,
+            proxy=self.proxy_tiktok,
+            impersonate=self.impersonate_tiktok,
+        )
 
     @staticmethod
     def check_bool_false(
@@ -336,34 +357,33 @@ class Parameter:
         if isinstance(cookie, dict):
             for i in parameters:
                 if i:
-                    self.logger.info(
-                        f"参数: {i}",
-                        False,
-                    )
                     cookie |= i
             return None
         elif isinstance(cookie, str):
             for i in parameters:
                 if i:
-                    self.logger.info(
-                        f"参数: {i}",
-                        False,
-                    )
                     cookie += f"; {cookie_dict_to_str(i)}"
             return cookie
         raise DownloaderError
 
-    async def __get_tt_wid_params(self) -> dict:
-        if tt_wid := await TtWid.get_tt_wid(
-            self.logger,
-            self.headers_params,
-            proxy=self.proxy,
-        ):
-            self.logger.info(f"抖音 {TtWid.NAME} 请求值: {tt_wid[TtWid.NAME]}", False)
-            return tt_wid
+    async def __bootstrap(self, url, data, name, params=None):
+        headers = await request_params(
+            self.logger, url, data=data, params=params, headers=self.headers_params,
+            egress_gateway=self.egress_gateway, egress_purpose=self.egress_purposes.BOOTSTRAP,
+            network_errors=self.egress_network_errors,
+        )
+        if headers and (result := TtWid.extract(self.logger, headers, name)):
+            return result
         return {}
 
+    async def __get_tt_wid_params(self) -> dict:
+        if self.embedded:
+            return await self.__bootstrap(TtWid.API, TtWid.DATA, TtWid.NAME)
+        return await TtWid.get_tt_wid(self.logger, self.headers_params, proxy=self.proxy) or {}
+
     async def __get_tt_wid_params_tiktok(self) -> dict:
+        if self.embedded:
+            return {}
         if tt_wid := await TtWidTikTok.get_tt_wid(
             self.logger,
             self.headers_params_tiktok,
@@ -377,9 +397,6 @@ class Parameter:
             }",
             proxy=self.proxy_tiktok,
         ):
-            self.logger.info(
-                f"TikTok {TtWidTikTok.NAME} 请求值: {tt_wid[TtWidTikTok.NAME]}", False
-            )
             return tt_wid
         return {}
 
@@ -475,6 +492,9 @@ class Parameter:
         remark=_("抖音"),
         enable=True,
     ) -> str | None:
+        if self.embedded:
+            # Core has already bound the validated proxy to the gateway.
+            return proxy if isinstance(proxy, str) else None
         if enable and proxy:
             # 暂时兼容旧版配置；未来将会移除
             if isinstance(proxy, dict):
@@ -495,22 +515,22 @@ class Parameter:
                 )
                 response.raise_for_status()
                 self.logger.info(
-                    _("{remark}代理 {proxy} 测试成功").format(
-                        remark=remark, proxy=proxy
+                    _("{remark}代理测试成功").format(
+                        remark=remark
                     )
                 )
                 return proxy
             except Timeout:
                 self.logger.warning(
-                    _("{remark}代理 {proxy} 测试超时").format(
-                        remark=remark, proxy=proxy
+                    _("{remark}代理测试超时").format(
+                        remark=remark
                     )
                 )
                 return None
             except (RequestException,) as e:
                 self.logger.warning(
-                    _("{remark}代理 {proxy} 测试失败：{error}").format(
-                        remark=remark, proxy=proxy, error=e
+                    _("{remark}代理测试失败：{error}").format(
+                        remark=remark, error=type(e).__name__
                     ),
                 )
                 return None
@@ -590,7 +610,9 @@ class Parameter:
                 )
                 ms_token = await self.__get_token_params()
                 tt_wid = await self.__get_tt_wid_params()
-                API.params["msToken"] = ms_token.get(MsToken.NAME, "")
+                if self.bootstrap_registry is not None:
+                    self.bootstrap_registry.replace((*ms_token.values(), *tt_wid.values()))
+                self.douyin_api_params["msToken"] = ms_token.get(MsToken.NAME, "")
                 await self.__update_cookie(
                     (
                         ms_token,
@@ -622,7 +644,7 @@ class Parameter:
                 )
                 ms_token = await self.__get_token_params_tiktok()
                 tt_wid = await self.__get_tt_wid_params_tiktok()
-                APITikTok.params["msToken"] = ms_token.get(MsTokenTikTok.NAME, "")
+                self.tiktok_api_params["msToken"] = ms_token.get(MsTokenTikTok.NAME, "")
                 await self.__update_cookie(
                     (
                         ms_token,
@@ -657,7 +679,7 @@ class Parameter:
                     self.cookie_str,
                     MsToken.NAME,
                 )
-                API.params["msToken"] = ms_token
+                self.douyin_api_params["msToken"] = ms_token
                 await self.__update_cookie(
                     ({MsToken.NAME: ms_token},),
                     (
@@ -679,7 +701,7 @@ class Parameter:
                 )
             ):
                 ms_token = await self.__get_token_params_tiktok()
-                APITikTok.params["msToken"] = ms_token.get(MsTokenTikTok.NAME, "")
+                self.tiktok_api_params["msToken"] = ms_token.get(MsTokenTikTok.NAME, "")
                 await self.__update_cookie(
                     (ms_token,),
                     (
@@ -709,7 +731,7 @@ class Parameter:
         )
         if not isinstance(cookie, str):
             cookie = cookie_dict_to_str(cookie_dict)
-        for i in headers:
+        for i in headers[:1] if self.embedded else headers:
             i["Cookie"] = cookie
         # 媒体 CDN 不需要登录凭据，完整 Cookie 会触发其请求头大小限制。
         self.set_download_headers()
@@ -717,22 +739,34 @@ class Parameter:
     def set_headers_cookie(
         self,
     ) -> None:
+        if self.embedded:
+            self.set_download_headers()
         if self.cookie_dict:
             cookie = cookie_dict_to_str(self.cookie_dict)
             self.headers["Cookie"] = cookie
-            self.headers_download["Cookie"] = cookie
+            if not self.embedded:
+                self.headers_download["Cookie"] = cookie
         elif self.cookie_str:
             self.headers["Cookie"] = self.cookie_str
-            self.headers_download["Cookie"] = self.cookie_str
+            if not self.embedded:
+                self.headers_download["Cookie"] = self.cookie_str
         if self.cookie_dict_tiktok:
             cookie = cookie_dict_to_str(self.cookie_dict_tiktok)
             self.headers_tiktok["Cookie"] = cookie
-            self.headers_download_tiktok["Cookie"] = cookie
+            if not self.embedded:
+                self.headers_download_tiktok["Cookie"] = cookie
         elif self.cookie_str_tiktok:
             self.headers_tiktok["Cookie"] = self.cookie_str_tiktok
-            self.headers_download_tiktok["Cookie"] = self.cookie_str_tiktok
+            if not self.embedded:
+                self.headers_download_tiktok["Cookie"] = self.cookie_str_tiktok
 
     def set_download_headers(self) -> None:
+        if self.embedded:
+            for headers in (self.headers_download, self.headers_download_tiktok):
+                for key in tuple(headers):
+                    if key.lower() in {"cookie", "authorization"}:
+                        del headers[key]
+            return
         self.__update_download_headers()
         self.__update_download_headers_tiktok()
 
@@ -751,42 +785,15 @@ class Parameter:
         #     "Cookie", "")
 
     async def __get_token_params(self) -> dict:
-        # if not (
-        #     m := (
-        #         self.cookie_dict.get(MsToken.NAME)
-        #         or self.get_cookie_value(
-        #             self.cookie_str,
-        #             MsToken.NAME,
-        #         )
-        #     )
-        # ):
-        #     self.logger.warning(
-        #         _("抖音 cookie 缺少 {name} 键值对，请尝试重新写入 cookie").format(
-        #             name=MsToken.NAME
-        #         )
-        #     )
-        #     return {}
-        if d := await MsToken.get_real_ms_token(
-            self.logger,
-            self.headers_params,
-            # m,
-            proxy=self.proxy,
-        ):
-            self.logger.info(
-                f"抖音 MsToken 请求值: {d[MsToken.NAME]}",
-                False,
+        if self.embedded:
+            result = await self.__bootstrap(
+                MsToken.API, dumps(MsToken.DATA | {"tspFromClient": int(time() * 1000)}),
+                MsToken.NAME, {MsToken.NAME: ""},
             )
-            return d
         else:
-            ms_token = self.cookie_dict.get(MsToken.NAME) or self.get_cookie_value(
-                self.cookie_str,
-                MsToken.NAME,
-            )
-            self.logger.info(
-                f"抖音 MsToken 本地值: {ms_token}",
-                False,
-            )
-            return {MsToken.NAME: ms_token}
+            result = await MsToken.get_real_ms_token(self.logger, self.headers_params, proxy=self.proxy)
+        return result or {MsToken.NAME: self.cookie_dict.get(MsToken.NAME)
+                          or self.get_cookie_value(self.cookie_str, MsToken.NAME)}
 
     async def __get_token_params_tiktok(self) -> dict:
         if not (
@@ -833,9 +840,9 @@ class Parameter:
                 _("抖音 cookie 缺少 uifid 键值对，请尝试重新写入 cookie"),
             )
         if self.cookie_dict:
-            API.params["uifid"] = self.cookie_dict.get("UIFID", "")
+            self.douyin_api_params["uifid"] = self.cookie_dict.get("UIFID", "")
         elif self.cookie_str:
-            API.params["uifid"] = self.get_cookie_value(
+            self.douyin_api_params["uifid"] = self.get_cookie_value(
                 self.cookie_str,
                 "UIFID",
             )
@@ -852,7 +859,7 @@ class Parameter:
         return FFMPEG(ffmpeg_path)
 
     def get_settings_data(self) -> dict:
-        return {
+        return self.settings.without_secrets({
             "accounts_urls": [vars(i) for i in self.accounts_urls],
             "accounts_urls_tiktok": [vars(i) for i in self.accounts_urls_tiktok],
             "mix_urls": [vars(i) for i in self.mix_urls],
@@ -885,7 +892,7 @@ class Parameter:
             "run_command": " ".join(self.run_command[::-1]),
             "ffmpeg": self.ffmpeg.path or "",
             "original_quality": self.original_quality,
-        }
+        })
 
     async def set_settings_data(
         self,
@@ -999,6 +1006,8 @@ class Parameter:
                 self.__CHECK[i](j)
 
     async def set_proxy(self, proxy: str | None, proxy_tiktok: str | None):
+        if self.embedded:
+            return
         if isinstance(proxy, str):
             self.proxy: str | None = self.__check_proxy(
                 proxy,
@@ -1035,8 +1044,8 @@ class Parameter:
             "impersonate",
             IMPERSONATE,
         )
-        self.user_agent = get_ua_sync(self.impersonate)
-        self.user_agent_tiktok = get_ua_sync(self.impersonate_tiktok)
+        self.user_agent = USERAGENT if self.embedded else get_ua_sync(self.impersonate)
+        self.user_agent_tiktok = USERAGENT if self.embedded else get_ua_sync(self.impersonate_tiktok)
         self.browser_info = self.merge_browser_info(
             self.browser_info,
             browser_info or {},
@@ -1053,8 +1062,9 @@ class Parameter:
         return value if isinstance(value, str) else ""
 
     async def close_client(self) -> None:
-        await self.client.close()
-        await self.client_tiktok.close()
+        for client in (self.client, self.client_tiktok):
+            if client is not None:
+                await client.close()
 
     def __generate_folders(self):
         self.compatible()
@@ -1064,7 +1074,6 @@ class Parameter:
         self,
         info: dict[str, str],
     ) -> None:
-        self.logger.info(f"抖音浏览器信息: {info}", False)
         for i in (
             "pc_libra_divert",
             "browser_language",
@@ -1080,13 +1089,12 @@ class Parameter:
             if v := info.get(
                 i,
             ):
-                API.params[i] = v
+                self.douyin_api_params[i] = v
 
     def __set_browser_info_tiktok(
         self,
         info: dict,
     ):
-        self.logger.info(f"TikTok 浏览器信息: {info}", False)
         for i in (
             "app_language",
             "browser_language",
@@ -1104,7 +1112,7 @@ class Parameter:
             if v := info.get(
                 i,
             ):
-                APITikTok.params[i] = v
+                self.tiktok_api_params[i] = v
 
     def __check_truncate(self, truncate: int) -> int:
         return self.__check_number_value(

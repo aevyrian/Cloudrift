@@ -15,7 +15,7 @@ class PerformanceIndexTests(unittest.TestCase):
                     ('same', 'same'))]
                 alias_plan = [row[3] for row in db.execute(
                     'EXPLAIN QUERY PLAN SELECT 1 FROM work_aliases WHERE work_id=? AND id!=? LIMIT 1',
-                    ('legacy-test', '7431234567890123456'))]
+                    ('legacy-test', '7000000000000000007'))]
             self.assertTrue(any('work_author ' in row for row in author_plan), author_plan)
             self.assertTrue(any('work_author_name' in row for row in author_plan), author_plan)
             self.assertTrue(any('work_alias_target' in row for row in alias_plan), alias_plan)
@@ -30,16 +30,16 @@ class PerformanceIndexTests(unittest.TestCase):
                             ['2025-12-01 12.30.00-视频-example.mp4'])
             store.save_work({'id': '123', 'nickname': 'other', 'uid': 'same'}, ['video.mp4'])
             store.save_work({'id': '456', 'nickname': 'other', 'uid': 'another'}, ['other.mp4'])
-            store.link_work('7431234567890123456', 'legacy-test')
+            store.link_work('7000000000000000007', 'legacy-test')
             before_filter = store.library(author='same')
-            before_alias = store.work('7431234567890123456')
+            before_alias = store.work('7000000000000000007')
             self.assertEqual(before_filter['total'], 2)
             self.assertEqual(before_alias['id'], 'legacy-test')
 
             for _ in range(2):
                 store = Store(Path(directory))
                 self.assertEqual(store.library(author='same'), before_filter)
-                self.assertEqual(store.work('7431234567890123456'), before_alias)
+                self.assertEqual(store.work('7000000000000000007'), before_alias)
                 with store.connect() as db:
                     work_indexes = {row[1] for row in db.execute('PRAGMA index_list(works)')}
                     alias_indexes = {row[1] for row in db.execute('PRAGMA index_list(work_aliases)')}

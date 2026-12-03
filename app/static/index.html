@@ -8,10 +8,10 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261028-name1">
   <link rel="stylesheet" href="style.css?v=20261031-cookie2">
   <link rel="stylesheet" href="/static/task-view.css?v=20261031-cookie2">
-  <script src="/static/task-view.js?v=1.4.9" defer></script>
+  <script src="/static/task-view.js?v=1.4.13-phase3-cas" defer></script>
   <link rel="stylesheet" href="/static/comment-entry.css?v=20261031-entry1">
-  <script src="/static/comment-entry.js?v=20261031-background1" defer></script>
-  <script src="app.js?v=1.4.9" defer></script>
+  <script src="/static/comment-entry.js?v=1.4.13-security2a" defer></script>
+  <script src="app.js?v=1.4.13-security2a" defer></script>
 </head>
 <body>
   <section id="connection" class="connection" aria-label="抖音收藏库 管理员入口">
@@ -32,10 +32,9 @@
         <form id="connect-form" class="connect-card">
           <div class="access-emblem" aria-hidden="true">☁</div><p id="access-eyebrow" class="eyebrow">欢迎使用抖音收藏库</p>
           <h2 id="access-title">进入抖音收藏库</h2><p id="access-description" class="muted">正在连接你的媒体库…</p>
-          <div id="legacy-key-field" hidden><label for="legacy-key">原网站密钥</label><input id="legacy-key" type="password" autocomplete="current-password" placeholder="原部署生成的密钥"><p class="hint">旧站点已受保护，请先验证原密钥。现有作品和 Cookie 会保留。</p></div>
           <label id="access-key-label" for="access-key">管理员密钥</label>
           <input id="access-key" type="password" required maxlength="128" autocomplete="current-password" placeholder="输入管理员密钥" aria-describedby="access-hint">
-          <div id="confirm-key-field" hidden><label for="confirm-key">再输入一次</label><input id="confirm-key" type="password" maxlength="128" autocomplete="new-password" placeholder="再次输入管理员密钥"></div>
+          <div id="confirm-key-field" hidden><label for="confirm-key">再输入一次</label><input id="confirm-key" type="password" maxlength="20" autocomplete="new-password" placeholder="再次输入管理员密钥"></div>
           <p id="access-hint" class="hint">仅在自己的设备上登录。密钥会保存在当前浏览器。</p>
           <button id="connect-button" class="primary" type="submit" disabled>正在连接… <span aria-hidden="true">↗</span></button>
           <p id="connect-message" role="status" aria-live="polite" class="error"></p>
@@ -117,8 +116,8 @@
             <p><button id="comment-pause" class="secondary" type="button">暂停评论</button> <button id="comment-resume" class="secondary" type="button">我已处理验证，解除评论暂停</button></p>
           </section>
           <section id="legacy-panel" class="panel" hidden><p class="eyebrow">EXISTING COLLECTION</p><h2>原有作品</h2><p class="muted">只读浏览原有文件，图片按作品合并。不会搬迁、改名或自动追更；新下载直接使用同一 Volume，已有作品核对后跳过。</p><p id="legacy-state" role="status" aria-live="polite"></p><button id="scan-legacy" class="secondary" type="button">重新扫描文件</button><p class="hint">旧下载工具又添加了文件时，点这里更新目录。扫描时先暂停无法核对的新下载，任务保留可重试。</p></section>
-          <form id="admin-key-form" class="panel settings-panel"><p class="eyebrow">ADMINISTRATOR</p><h2>管理员密钥</h2><p class="muted">这是你设置的网站管理密码，可管理下载、Cookie 和追更。</p><label for="new-admin-key">新管理员密钥</label><input id="new-admin-key" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="8–128 位英文、数字或符号"><label for="repeat-admin-key">确认新密钥</label><input id="repeat-admin-key" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="再次输入新密钥"><p class="hint">保存后旧密钥立即失效，其他浏览器需重新登录，抖音收藏库助手 也需重新填写密钥。</p><button class="primary" type="submit">保存新密钥</button><p id="admin-key-message" class="hint" role="status" aria-live="polite"></p></form>
-          <section class="panel"><h2>抖音收藏库助手</h2><p class="muted">在抖音推荐视频、作品或博主页点圆角方形下载按钮，可下载当前作品、立即更新博主，或设置更新周期。网站地址和密钥在助手的连接设置中填写。</p><a href="/douyin-send.user.js" class="secondary link-button">安装发送脚本 ↗</a><label for="script-server">网站地址</label><input id="script-server" readonly><label for="script-token">管理员密钥（供脚本连接）</label><div class="secret-row"><input id="script-token" type="password" readonly autocomplete="off"><button id="reveal-token" class="secondary" type="button">显示</button></div><p class="hint">脚本目前使用同一个管理员密钥，请只配置到自己的浏览器。浏览器补抓会核对当前登录身份；“更新 Cookie”会保存下载 Cookie，小号绑定会临时提交 Cookie 以识别身份，不保存原文。下载提交不附带 Cookie。</p></section><section class="panel"><h2>运行状态</h2><dl id="system-status"></dl></section>
+          <form id="admin-key-form" class="panel settings-panel"><p class="eyebrow">ADMINISTRATOR</p><h2>管理员密钥</h2><p class="muted">这是你设置的网站管理密码，可管理下载、Cookie 和追更。</p><label for="new-admin-key">新管理员密钥</label><input id="new-admin-key" type="password" required minlength="6" maxlength="20" autocomplete="new-password" placeholder="6–20 位"><label for="repeat-admin-key">确认新密钥</label><input id="repeat-admin-key" type="password" required minlength="6" maxlength="20" autocomplete="new-password" placeholder="再次输入新密钥"><p class="hint">管理员密钥需 6–20 位，至少包含一个大写英文字母、一个小写英文字母和一个特殊符号（英文标点），数字可选，不含空白。保存后旧密钥立即失效，其他浏览器需重新登录，旧媒体链接和交接会话会失效。</p><button class="primary" type="submit">保存新密钥</button><p id="admin-key-message" class="hint" role="status" aria-live="polite"></p></form>
+          <section class="panel"><h2>抖音收藏库助手</h2><p class="muted">在抖音推荐视频、作品或博主页点圆角方形下载按钮，可下载当前作品、立即更新博主，或设置更新周期。网站地址和 Sender 令牌在助手的连接设置中填写。</p><a href="/douyin-send.user.js" class="secondary link-button">安装发送脚本 ↗</a><label for="script-server">网站地址</label><input id="script-server" readonly><label for="script-token">一次性显示的 Sender 令牌</label><div class="secret-row"><input id="script-token" type="text" readonly autocomplete="off"><button id="reveal-token" class="secondary" type="button" disabled>复制</button></div><label for="sender-token-name">令牌名称</label><div class="secret-row"><input id="sender-token-name" maxlength="64" placeholder="例如我的浏览器"><button id="issue-sender-token" class="secondary" type="button">签发</button></div><div id="sender-token-list"></div><p class="hint">将新签发的 Sender 令牌填入助手连接设置。令牌只在签发或轮换后显示一次。浏览器补抓会核对当前登录身份；“更新 Cookie”会保存下载 Cookie，小号绑定会临时提交 Cookie 以识别身份，不保存原文。下载提交不附带 Cookie。</p></section><section class="panel"><h2>运行状态</h2><dl id="system-status"></dl></section>
         </div>
       </section>
     </main>

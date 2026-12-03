@@ -1,8 +1,10 @@
 import asyncio
 import csv
+import hashlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import ssl
 import subprocess
@@ -12,9 +14,15 @@ import time
 import unittest
 import zipfile
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import AsyncMock, patch
+from unittest.mock import Mock, patch
+
+from curl_cffi.requests import Headers
+
+from app import net_guard
+from app.net_guard import EgressGateway, GuardedResponse
 
 
 class CommentAssetsTests(unittest.IsolatedAsyncioTestCase):
@@ -46,18 +54,18 @@ class CommentAssetsTests(unittest.IsolatedAsyncioTestCase):
         self.local_image()
         original = self.snapshot()
         for fmt in ('json', 'csv', 'zip'):
-            path, mime, filename = self.assets.export_snapshot(original, self.root, fmt)
-            self.assertTrue(path.is_file())
+            output, mime, filename = self.assets.export_snapshot(original, self.root, fmt)
             self.assertTrue(filename.endswith('.' + fmt))
             self.assertTrue(mime)
-            if fmt == 'zip':
-                with zipfile.ZipFile(path) as archive:
-                    payload = archive.read('comments.json')
-                    self.assertEqual(archive.read('assets/one.png'), b'\x89PNG\r\n\x1a\ncontent')
-                    self.assertIn('missing', archive.read('README.txt').decode())
-                    self.assertEqual(len(archive.namelist()), 4)
-            else:
-                payload = path.read_bytes()
+            with output:
+                if fmt == 'zip':
+                    with zipfile.ZipFile(output) as archive:
+                        payload = archive.read('comments.json')
+                        self.assertEqual(archive.read('assets/one.png'), b'\x89PNG\r\n\x1a\ncontent')
+                        self.assertIn('missing', archive.read('README.txt').decode())
+                        self.assertEqual(len(archive.namelist()), 4)
+                else:
+                    payload = output.read()
             self.assertNotIn(b'token=private', payload)
             self.assertNotIn(b'source_url', payload)
             if fmt in ('json', 'zip'):
@@ -91,73 +99,62 @@ class CommentAssetsTests(unittest.IsolatedAsyncioTestCase):
                 self.assets.asset_path(self.root, {'status': 'saved', 'relative_path': 'comment-assets/link.png'})
 
     async def test_download_rejects_unknown_and_private_dns_without_network(self):
+        seen = []
+        gateway = self.fixture_gateway([], seen, resolver=lambda *_: ['127.0.0.1'])
         for url in ('http://p1.douyinpic.com/a', 'https://localhost/a', 'https://p1.douyinpic.com.evil.test/a',
-                    'https://user:password@p1.douyinpic.com/a', 'https://p1.douyinpic.com:444/a'):
+                    'https://user:password@p1.douyinpic.com/a', 'https://p1.douyinpic.com:444/a',
+                    'https://p1.douyinpic.com/a'):
             with self.subTest(url=url), self.assertRaises(RuntimeError):
-                await self.assets.download_asset(url, self.root, 100)
-        with patch.object(self.assets, 'ALLOWED_CDN_SUFFIXES', ('douyinpic.com',)), patch.object(
-                asyncio.get_running_loop(), 'getaddrinfo', AsyncMock(return_value=[(2, 1, 6, '', ('127.0.0.1', 443))])):
-            with self.assertRaises(RuntimeError):
-                await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100)
+                await self.assets.download_asset(url, self.root, 100, gateway=gateway)
+        self.assertEqual(seen, [])
         self.assertFalse((self.root / 'comment-assets').exists())
 
-    def fake_session(self, responses, seen):
+    async def test_injected_gateway_downloads_comment_images_without_reusing_its_proxy_or_cookie(self):
+        png = b'\x89PNG\r\n\x1a\ncontent'
+        calls = []
+
         @asynccontextmanager
-        async def stream(method, url, **kwargs):
-            seen.append((url, kwargs))
+        async def transport(hop):
+            calls.append(hop)
+            yield GuardedResponse(200, Headers({'content-type': 'image/png'}), hop.target.url, png)
+
+        gateway = EgressGateway(transport=transport, resolver=lambda *_: ['8.8.8.8'],
+                                proxy_url='socks5://8.8.4.4:1080')
+        result = await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100, gateway=gateway)
+        self.assertEqual((self.root / result['relative_path']).read_bytes(), png)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(calls[0].proxy)
+        self.assertNotIn('Cookie', calls[0].headers)
+
+    def fixture_gateway(self, responses, seen, *, resolver=lambda *_: ['93.184.216.34']):
+        @asynccontextmanager
+        async def transport(hop):
+            seen.append(hop)
             status, headers, chunks = responses.pop(0)
-            class Response:
-                status_code = status
-                async def aiter_content(self):
-                    for chunk in chunks:
-                        yield chunk
-            response = Response()
-            response.headers = headers
-            yield response
-        class Session:
-            def __init__(self, **kwargs):
-                seen.append(kwargs)
-                self.options = kwargs
-                self.stream = stream
-            async def request(self, method, url, **kwargs):
-                from curl_cffi import CurlOpt
-                async with self.stream(method, url, **kwargs) as response:
-                    if int(response.headers.get('content-length', '0')) > self.options['curl_options'][CurlOpt.MAXFILESIZE_LARGE]:
-                        error = RuntimeError('file size exceeded')
-                        error.code = 63
-                        raise error
-                    async for chunk in response.aiter_content():
-                        if kwargs['content_callback'](chunk) != len(chunk):
-                            raise RuntimeError('transfer aborted')
-                    return response
-            async def __aenter__(self):
-                return self
-            async def __aexit__(self, *args):
-                pass
-        return Session
+            async def body():
+                for chunk in chunks:
+                    yield chunk
+            yield GuardedResponse(status, Headers(headers), hop.target.url, _body=body())
+        return EgressGateway(transport=transport, resolver=resolver)
 
     async def test_download_pins_public_dns_and_saves_by_content_hash_without_credentials(self):
-        from curl_cffi import CurlOpt
         png = b'\x89PNG\r\n\x1a\ncontent'
         seen = []
         response = [(200, {'content-type': 'image/png'}, [png[:4], png[4:]])]
-        with patch.object(self.assets, 'ALLOWED_CDN_SUFFIXES', ('douyinpic.com',)), patch.object(
-                asyncio.get_running_loop(), 'getaddrinfo', AsyncMock(return_value=[(2, 1, 6, '', ('93.184.216.34', 443))])), patch.object(
-                self.assets, 'AsyncSession', self.fake_session(response, seen)):
+        gateway = self.fixture_gateway(response, seen)
+        with patch.object(self.assets, 'EgressGateway', return_value=gateway):
             result = await self.assets.download_asset('https://p1.douyinpic.com/a?signature=secret', self.root, 100)
         self.assertEqual((self.root / result['relative_path']).read_bytes(), png)
         self.assertEqual(result['bytes'], len(png))
         self.assertIn(result['sha256'], result['relative_path'])
-        options = seen[0]
-        self.assertFalse(options['trust_env'])
-        self.assertIn('p1.douyinpic.com:443:93.184.216.34', str(options['curl_options']))
-        self.assertGreater(options['curl_options'][CurlOpt.TIMEOUT_MS], 0)
-        self.assertLessEqual(options['curl_options'][CurlOpt.TIMEOUT_MS], 15000)
-        self.assertEqual(options['curl_options'][CurlOpt.MAXFILESIZE_LARGE], 100)
-        request = seen[1][1]
-        self.assertNotIn('Cookie', request['headers'])
-        self.assertNotIn('Authorization', request['headers'])
-        self.assertFalse(request['allow_redirects'])
+        self.assertEqual(len(seen), 1)
+        hop = seen[0]
+        self.assertEqual((hop.target.host, hop.target.port, hop.ip), ('p1.douyinpic.com', 443, '93.184.216.34'))
+        self.assertGreater(hop.timeout, 0)
+        self.assertLessEqual(hop.timeout, 15)
+        self.assertEqual(hop.max_bytes, 100)
+        self.assertNotIn('Cookie', hop.headers)
+        self.assertNotIn('Authorization', hop.headers)
         self.assertFalse(list((self.root / 'comment-assets').glob('*.tmp')))
 
     async def test_download_rejects_bad_magic_redirect_and_quota_and_cleans_partial(self):
@@ -166,67 +163,72 @@ class CommentAssetsTests(unittest.IsolatedAsyncioTestCase):
                  ([(302, {'location': 'https://127.0.0.1/a'}, [])], 100, RuntimeError),
                  ([(200, {'content-type': 'image/png', 'content-length': str(21 * 1024 * 1024)}, [])], 30 * 1024 * 1024, RuntimeError)]
         for responses, remaining, error in cases:
-            with self.subTest(responses=responses), patch.object(self.assets, 'ALLOWED_CDN_SUFFIXES', ('douyinpic.com',)), patch.object(
-                    asyncio.get_running_loop(), 'getaddrinfo', AsyncMock(return_value=[(2, 1, 6, '', ('93.184.216.34', 443))])), patch.object(
-                    self.assets, 'AsyncSession', self.fake_session(responses, [])):
+            with self.subTest(responses=responses):
                 with self.assertRaises(error) as caught:
-                    await self.assets.download_asset('https://p1.douyinpic.com/a?signature=secret', self.root, remaining)
+                    await self.assets.download_asset('https://p1.douyinpic.com/a?signature=secret', self.root, remaining,
+                                                     gateway=self.fixture_gateway(responses, []))
                 self.assertNotIn('secret', str(caught.exception))
                 self.assertFalse(list(self.root.rglob('*.tmp')))
+
+    async def test_existing_attachment_is_reused_only_when_bytes_match(self):
+        png = b'\x89PNG\r\n\x1a\ncontent'
+        sha256 = hashlib.sha256(png).hexdigest()
+        relative = f'comment-assets/{sha256}.png'
+        existing = self.root / relative
+        existing.parent.mkdir()
+        for original in (png, b'\x89PNG\r\n\x1a\nchanged', png + b'extra'):
+            with self.subTest(original=original):
+                existing.write_bytes(original)
+                info = existing.stat()
+                response = [(200, {'content-type': 'image/png'}, [png])]
+                download = self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100,
+                                                      gateway=self.fixture_gateway(response, []))
+                if original == png:
+                    self.assertEqual(await download, {'relative_path': relative, 'sha256': sha256, 'bytes': len(png)})
+                else:
+                    with self.assertRaises(RuntimeError):
+                        await download
+                self.assertEqual(existing.read_bytes(), original)
+                self.assertTrue(os.path.samestat(info, existing.stat()))
+                self.assertEqual(list((self.root / 'comment-assets-staging').iterdir()), [])
 
     async def test_disk_failure_is_distinct_and_does_not_expose_paths(self):
         self.assertTrue(hasattr(self.assets, 'AssetStorageError'), 'disk errors must stop collection')
         response = [(200, {'content-type': 'image/png'}, [b'\x89PNG\r\n\x1a\ncontent'])]
-        with patch.object(self.assets, 'ALLOWED_CDN_SUFFIXES', ('douyinpic.com',)), patch.object(
-                asyncio.get_running_loop(), 'getaddrinfo', AsyncMock(return_value=[(2, 1, 6, '', ('93.184.216.34', 443))])), patch.object(
-                self.assets, 'AsyncSession', self.fake_session(response, [])), patch.object(
-                self.assets.tempfile, 'NamedTemporaryFile', side_effect=OSError('secret private filesystem path')):
+        with patch.object(Path, 'open', side_effect=OSError('secret private filesystem path')):
             with self.assertRaises(self.assets.AssetStorageError) as caught:
-                await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100)
+                await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100,
+                                                 gateway=self.fixture_gateway(response, []))
             self.assertNotIn('secret', str(caught.exception))
 
     async def test_timeout_removes_partial_file_and_redirects_revalidate_dns(self):
         seen = []
         response = [(302, {'location': 'https://p2.douyinpic.com/b'}, []),
                     (200, {'content-type': 'image/png'}, [b'\x89PNG\r\n\x1a\ncontent'])]
-        answers = [[(2, 1, 6, '', ('93.184.216.34', 443))], [(2, 1, 6, '', ('10.0.0.1', 443))]]
-        with patch.object(asyncio.get_running_loop(), 'getaddrinfo', AsyncMock(side_effect=answers)), patch.object(
-                self.assets, 'AsyncSession', self.fake_session(response, seen)):
-            with self.assertRaises(RuntimeError):
-                await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100)
+        resolver = Mock(side_effect=[['93.184.216.34'], ['10.0.0.1']])
+        with self.assertRaises(RuntimeError):
+            await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100,
+                                             gateway=self.fixture_gateway(response, seen, resolver=resolver))
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(resolver.call_count, 2)
         self.assertFalse(list(self.root.rglob('*.tmp')))
         wait_for = asyncio.wait_for
         async def brief_wait(awaitable, timeout):
             self.assertEqual(timeout, 15)
             return await wait_for(awaitable, .01)
-        class SlowResponse:
-            status_code = 200
-            headers = {'content-type': 'image/png'}
-            async def aiter_content(self):
-                yield b'\x89PNG\r\n\x1a\n'
-                await asyncio.sleep(.1)
+        async def slow_body():
+            yield b'\x89PNG\r\n\x1a\n'
+            await asyncio.sleep(.1)
         @asynccontextmanager
-        async def slow_stream(*args, **kwargs):
-            yield SlowResponse()
-        session = self.fake_session([], [])
-        def slow_session(**kwargs):
-            instance = session(**kwargs)
-            async def slow_request(*args, **kwargs):
-                async with slow_stream() as response:
-                    async for chunk in response.aiter_content():
-                        kwargs['content_callback'](chunk)
-                    return response
-            instance.request = slow_request
-            return instance
-        with patch.object(asyncio.get_running_loop(), 'getaddrinfo', AsyncMock(return_value=answers[0])), patch.object(
-                self.assets, 'AsyncSession', slow_session), patch.object(self.assets.asyncio, 'wait_for', brief_wait):
+        async def slow_transport(hop):
+            yield GuardedResponse(200, Headers({'content-type': 'image/png'}), hop.target.url, _body=slow_body())
+        gateway = EgressGateway(transport=slow_transport, resolver=lambda *_: ['93.184.216.34'])
+        with patch.object(self.assets.asyncio, 'wait_for', brief_wait):
             with self.assertRaises(RuntimeError):
-                await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100)
+                await self.assets.download_asset('https://p1.douyinpic.com/a', self.root, 100, gateway=gateway)
         self.assertFalse(list(self.root.rglob('*.tmp')))
 
     async def test_real_curl_aborts_announced_and_unannounced_oversize_and_timeout(self):
-        from curl_cffi import CurlOpt
-        from curl_cffi.requests import AsyncSession as RealSession
         openssl = shutil.which('openssl') or r'C:\Program Files\Git\usr\bin\openssl.exe'
         if not Path(openssl).is_file():
             self.skipTest('openssl is needed for the local trusted TLS fixture')
@@ -260,44 +262,39 @@ class CommentAssetsTests(unittest.IsolatedAsyncioTestCase):
                     pass
                 finally:
                     done[path].set()
-        try:
-            server = ThreadingHTTPServer(('127.0.0.1', 443), Handler)
-        except OSError:
-            self.skipTest('local TLS fixture requires an available loopback port 443')
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        session_timeout = None
-        class LocalSession(RealSession):
-            def __init__(self, **kwargs):
-                kwargs['verify'] = str(cert)
-                if session_timeout is not None:
-                    kwargs['curl_options'][CurlOpt.TIMEOUT_MS] = min(kwargs['curl_options'][CurlOpt.TIMEOUT_MS], session_timeout)
-                super().__init__(**kwargs)
+        curl = net_guard._CurlTransport(str(cert))
+        def loopback_transport(hop):
+            return curl(replace(hop, target=replace(hop.target, port=server.server_port)))
+        gateway = EgressGateway(transport=loopback_transport, resolver=lambda *_: ['127.0.0.1'])
+        async def download(endpoint, remaining):
+            return await self.assets.download_asset('https://p1.douyinpic.com' + endpoint, self.root,
+                                                    remaining, gateway=gateway)
         try:
-            with patch.object(self.assets, '_validated_target', AsyncMock(return_value=('p1.douyinpic.com', '127.0.0.1'))), patch.object(
-                    self.assets, 'AsyncSession', LocalSession):
-                saved = await self.assets.download_asset('https://p1.douyinpic.com/ok', self.root, 100)
+            with patch.object(net_guard, 'is_public_ip', return_value=True):
+                saved = await download('/ok', 100)
                 self.assertEqual((self.root / saved['relative_path']).read_bytes(), png)
                 with self.assertRaises(self.assets.AssetLimit):
-                    await self.assets.download_asset('https://p1.douyinpic.com/ok', self.root, 10)
+                    await download('/ok', 10)
                 for endpoint, remaining in (('/huge', 100 * 1024 * 1024), ('/unknown', 65536)):
                     with self.assertRaises(RuntimeError) as caught:
-                        await self.assets.download_asset('https://p1.douyinpic.com' + endpoint, self.root, remaining)
+                        await download(endpoint, remaining)
                     self.assertNotIsInstance(caught.exception, self.assets.AssetStorageError)
                     await asyncio.to_thread(done[endpoint].wait, 2)
                     self.assertLess(sent[endpoint], 4 * 1024 * 1024, 'rejected body must stop real transfer, not collect it in a queue')
                     self.assertFalse(list(self.root.rglob('*.tmp')))
-                session_timeout = 50
                 wait_for = asyncio.wait_for
                 async def brief_wait(awaitable, timeout):
                     return await wait_for(awaitable, .05)
                 with patch.object(self.assets.asyncio, 'wait_for', brief_wait):
                     start = time.monotonic()
                     with self.assertRaises(RuntimeError) as caught:
-                        await self.assets.download_asset('https://p1.douyinpic.com/slow', self.root, 100)
+                        await download('/slow', 100)
                     self.assertNotIsInstance(caught.exception, self.assets.AssetStorageError)
                     self.assertLess(time.monotonic() - start, .3)
                     self.assertIn('/slow', sent)

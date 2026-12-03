@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.main import make_app
 
 
-TOKEN = 'test-admin-key'
+TOKEN = 'test-admin-key_V9!7'
 COOKIE = 'sessionid=test-cookie'
 
 
@@ -63,6 +63,7 @@ class AuthorCountApiTests(unittest.TestCase):
         self.app = make_app(root / 'data', root / 'media', token=TOKEN, core=self.core)
         self.app.router.lifespan_context = no_lifespan
         self.client = TestClient(self.app)
+        self.addCleanup(self.app.state.media_lookup.close)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
         self.headers = {'Authorization': f'Bearer {TOKEN}'}
@@ -79,11 +80,19 @@ class AuthorCountApiTests(unittest.TestCase):
         self.assertEqual(self.app.state.store.authors(), [])
         self.assertEqual(self.app.state.store.tasks(), [])
 
-    def test_author_is_recognized_anonymously_before_author_and_task_are_returned(self):
+    def test_unknown_author_is_committed_before_anonymous_enrichment(self):
+        self.core.delay = 0.25
         author = self.client.post('/api/authors', headers=self.headers,
                                   json={'url': 'https://www.douyin.com/user/valid_author'})
         self.assertEqual(author.status_code, 200)
-        self.assertEqual(author.json()['name'], '匿名昵称')
+        self.assertEqual(author.json()['name'], '待获取作者')
+        self.assertEqual(self.app.state.store.author(author.json()['id'])['name'], '待获取作者')
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self.assertEqual(pool.submit(self.get).result(timeout=3).status_code, 200)
+        deadline = time.monotonic() + 2
+        while self.app.state.store.author(author.json()['id'])['name'] != '匿名昵称':
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
         task = self.client.post('/api/tasks', headers=self.headers,
                                 json={'link': 'https://www.douyin.com/user/another_author', 'kind': 'author',
                                       'name': '页面昵称'})
@@ -94,9 +103,10 @@ class AuthorCountApiTests(unittest.TestCase):
     def test_zero_success_is_cached_independently_of_login_cookie(self):
         first = self.get()
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.json(), {'sec_uid': 'valid_author', 'count': 0})
+        self.assertEqual(first.json(), {'sec_uid': 'valid_author', 'count': 0, 'source': 'upstream',
+                                        'cached': False, 'stale': False})
         self.assertEqual(first.headers['cache-control'], 'no-store')
-        self.assertEqual(self.get().json(), first.json())
+        self.assertEqual(self.get().json(), first.json() | {'source': 'cache', 'cached': True})
         self.assertEqual(len(self.core.calls), 1)
         self.app.state.store.set_setting('cookie', 'sessionid=new-cookie')
         self.core.value = 42
@@ -137,44 +147,72 @@ class AuthorCountApiTests(unittest.TestCase):
         self.assertEqual(len(self.core.calls), 1)
         self.assertTrue(self.app.state.service.lock.locked())
 
-    def test_different_authors_use_at_most_two_connections(self):
-        self.core.delay = 0.1
-        barrier = Barrier(4)
+    def test_different_authors_use_at_most_five_connections(self):
+        self.core.delay = 0.2
+        barrier = Barrier(7)
 
         def request(uid):
             barrier.wait(timeout=3)
             return self.get(uid)
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            responses = list(pool.map(request, ['one', 'two', 'three', 'four']))
+        with ThreadPoolExecutor(max_workers=7) as pool:
+            responses = list(pool.map(request, (f'concurrent_{i}' for i in range(7))))
         self.assertTrue(all(r.status_code == 200 for r in responses))
-        self.assertEqual(len(self.core.calls), 4)
-        self.assertEqual(self.core.max_active, 2)
+        self.assertEqual(len(self.core.calls), 7)
+        self.assertEqual(self.core.max_active, 5)
 
-    def test_cache_expiry_and_bounded_size(self):
-        now = [1000.0]
-        clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
-        with patch('app.main.time', clock):
+    def test_failure_expiry_and_hard_success_expiry(self):
+        now = [time.time()]
+        clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0])
+        with patch('app.author_count.time', clock):
             self.core.value = 7
             self.assertEqual(self.get().json()['count'], 7)
-            now[0] += 1799
-            self.assertEqual(self.get().json()['count'], 7)
+            now[0] += 6 * 3600 - 1
+            self.assertEqual(self.get().json()['source'], 'cache')
             self.assertEqual(len(self.core.calls), 1)
-            now[0] += 1
-            self.assertEqual(self.get().json()['count'], 7)
+            now[0] += 7 * 86400 + 1
+            self.core.value = 9
+            self.assertEqual(self.get().json()['count'], 9)
             self.assertEqual(len(self.core.calls), 2)
             self.core.error = RuntimeError('private')
             self.assertEqual(self.get('failed').status_code, 503)
             self.core.error = None
-            now[0] += 299
+            now[0] += 119
             self.assertEqual(self.get('failed').status_code, 503)
             now[0] += 1
             self.assertEqual(self.get('failed').status_code, 200)
-            for index in range(129):
-                self.assertEqual(self.get(f'author_{index}').status_code, 200)
-            calls = len(self.core.calls)
-            self.assertEqual(self.get().status_code, 200)
-            self.assertEqual(len(self.core.calls), calls + 1, 'old cache entries must be evicted')
+
+    def test_stale_count_returns_before_refresh_and_survives_reopen(self):
+        from app.store import Store
+
+        self.core.value = 7
+        self.assertEqual(self.get().json()['count'], 7)
+        store = self.app.state.store
+        with store.connect() as db:
+            db.execute("UPDATE author_count_cache SET fetched_at=? WHERE sec_uid=?",
+                       (time.time() - 7 * 3600, 'valid_author'))
+        reopened = Store(store.root)
+        app = make_app(reopened.root, self.app.state.service.media_root, token=TOKEN, core=self.core)
+        app.router.lifespan_context = no_lifespan
+        self.addCleanup(app.state.media_lookup.close)
+        self.core.value = 42
+        self.core.delay = 0.4
+        self.core.started.clear()
+        with TestClient(app) as client:
+            state = client.get('/api/sender/author-state?sec_uid=valid_author', headers=self.headers)
+            self.assertEqual(state.json()['author_count'], {'count': 7, 'source': 'stale_cache', 'cached': True})
+            self.assertFalse(self.core.started.is_set())
+            for _ in range(3):
+                self.assertEqual(client.get('/api/author-count?sec_uid=valid_author',
+                                            headers=self.headers).json()['count'], 7)
+            deadline = time.monotonic() + 3
+            while True:
+                result = client.get('/api/author-count?sec_uid=valid_author', headers=self.headers).json()
+                if result['count'] == 42:
+                    break
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+        self.assertEqual(self.core.calls, ['valid_author', 'valid_author'])
 
     def test_cookie_change_during_request_does_not_affect_anonymous_result(self):
         self.core.delay = 0.1
@@ -187,9 +225,6 @@ class AuthorCountApiTests(unittest.TestCase):
         self.assertEqual(self.core.calls, ['valid_author'])
 
     def test_timeout_releases_slots_and_caches_failure(self):
-        real_asyncio = asyncio
-        fake_asyncio = SimpleNamespace(timeout=lambda _: real_asyncio.timeout(0.04),
-                                       create_task=real_asyncio.create_task, shield=real_asyncio.shield)
         self.core.delay = 0.15
         barrier = Barrier(3)
 
@@ -197,7 +232,7 @@ class AuthorCountApiTests(unittest.TestCase):
             barrier.wait(timeout=3)
             return self.get(uid)
 
-        with patch('app.main.asyncio', fake_asyncio), ThreadPoolExecutor(max_workers=3) as pool:
+        with patch('app.author_count.REQUEST_TIMEOUT', 0.04), ThreadPoolExecutor(max_workers=3) as pool:
             responses = list(pool.map(request, ['slow_a', 'slow_b', 'slow_c']))
             self.assertTrue(all(r.status_code == 503 for r in responses))
             self.assertEqual(self.core.active, 0)

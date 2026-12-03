@@ -1,9 +1,9 @@
 (function () {
   'use strict';
-  function mediaURL(path, token, origin) {
+  function mediaURL(path, origin) {
     const url = new URL(path, origin);
-    if (url.origin !== new URL(origin).origin || !url.pathname.startsWith('/api/media/')) throw new Error('媒体地址不属于此网站');
-    url.searchParams.set('token', token); return url.href;
+    if (url.origin !== new URL(origin).origin || !/^\/api\/(media|comment-assets)\//.test(url.pathname) || url.searchParams.has('token')) throw new Error('媒体地址不属于此网站');
+    return url.href;
   }
   function switchView(view, videos) {
     for (const video of videos) {video.playbackWarm=false;video.cancelPreparation?.();if(video.getAttribute)releasePlayback(video);else playVisible(video,false);}
@@ -18,7 +18,8 @@
   function preloadVideos(cards,index) { return cards.slice(index+1,index+3).map(card=>card.querySelector('video')).filter(Boolean); }
   function releasePlayback(video) { video.playbackWarm=false;playVisible(video,false);video.cancelPreparation?.();if(video.getAttribute('src')){video.removeAttribute('src');video.load();video.playbackReady=false;} }
   function keyError(key, repeat) {
-    if (key.length < 8 || key.length > 128 || /[^\x21-\x7e]/.test(key)) return '请用 8–128 位英文字母、数字或符号，不含空格。';
+    if (key.length < 6 || key.length > 20 || /[^!-~]/.test(key) ||
+        !/[A-Z]/.test(key) || !/[a-z]/.test(key) || !/[^A-Za-z0-9]/.test(key)) return '管理员密钥需 6–20 位，至少包含一个大写英文字母、一个小写英文字母和一个特殊符号（英文标点），数字可选，不含空白。';
     return key === repeat ? '' : '两次输入的密钥不一致，请再检查一下。';
   }
   function createCommentsPanel({ document, element, api, binary, objectURL, formatDate, commentEntry = null, openSettings = null, openWindow = typeof globalThis.open === 'function' ? globalThis.open.bind(globalThis) : null }) {
@@ -172,7 +173,19 @@
         for (const attachment of item.attachments || []) {
           if (attachment.status !== 'saved') { row.append(element('p', 'hint', `图片未保存${attachment.error ? `：${attachment.error}` : ''}`)); continue; }
           const placeholder = element('span', 'hint', '正在读取本地图片…'); row.append(placeholder);
-          binary(`/api/comment-assets/${encodeURIComponent(attachment.id)}`).then(blob => {
+          const payload = {kind:'comment-asset', work_id:work.id, index:attachment.id};
+          const loadImage = async () => {
+            let info = attachment, refreshed = false;
+            if (!info.url || (info.expires_at && info.expires_at * 1000 <= Date.now() + 30000)) {
+              info = await api('/api/media/sign', 'POST', payload); refreshed = true;
+            }
+            try { return await binary(info.url, true); }
+            catch (error) {
+              if (refreshed || error.status !== 401 || !currentPage()) throw error;
+              return binary((await api('/api/media/sign', 'POST', payload)).url, true);
+            }
+          };
+          loadImage().then(blob => {
             if (!currentPage()) return; const url = objectURL.createObjectURL(blob); urls.push(url);
             const image = element('img', 'comment-image'); image.alt = attachment.kind === 'sticker' ? '评论图片表情' : '评论图片'; image.src = url; image.loading = 'lazy'; placeholder.replaceChildren(image);
           }).catch(() => { if (currentPage()) placeholder.textContent = '本地图片无法读取'; });
@@ -263,10 +276,10 @@
   if (typeof module !== 'undefined' && module.exports) { module.exports = { mediaURL, switchView, moveGallery, isVideoFile, authorInitial, keyError, taskTitle, playVisible, applySound, releasePlayback, preloadVideos, createCommentsPanel, createCommentAccountSettings }; return; }
   const $ = id => document.getElementById(id);
   if (location.protocol === 'file:') { $('connect-form').hidden = true; $('local-preview').hidden = false; return; }
-  const state = { token: localStorage.getItem('library_access_key') || '', muted:false, favoriteKind:'works', auth: null, view: 'library', items: [], total: 0, generation: 0, authorsGeneration: 0, navigation: 0, busy: false, cookieSyncGeneration:0 };
+  const state = { token: localStorage.getItem('library_access_key') || '', muted:false, favoriteKind:'works', auth: null, view: 'library', items: [], generation: 0, authorsGeneration: 0, navigation: 0, busy: false, cookieSyncGeneration:0 };
   const frequencies={once:'不订阅',three_days:'每3天更新',weekly:'每7天更新',monthly:'每月更新',quarterly:'每季度更新',yearly:'每年更新'};
   const frequencyValues={1440:'three_days',4320:'three_days',10080:'weekly',43200:'monthly',129600:'quarterly',525600:'yearly'};
-  const statusNames = { queued: '已排队', paused:'已暂停', parsing: '正在解析', awaiting_confirmation: '等待确认', rate_limited: '因限流或验证暂停', downloading: '正在下载', completed: '完整保存', failed: '失败', interrupted: '已中断', cancelled: '已取消' };
+  const statusNames = { queued: '已排队', paused:'已暂停', parsing: '正在解析', awaiting_confirmation: '等待确认', rate_limited: '因限流或验证暂停', downloading: '正在下载', completed: '完整保存', no_update: '无新增下载', failed: '失败', interrupted: '已中断', cancelled: '已取消' };
   const titles = { library: ['作品库', 'FOR YOU'], favorites:['收藏','SAVED WORKS'], tasks: ['下载', 'DOWNLOADS'], authors: ['订阅', 'CREATORS'], history: ['历史', 'HISTORY'], settings: ['设置', 'LIBRARY SETTINGS'] };
   function element(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = String(text); return node; }
   function notice(message, error = false) { $('notice').textContent = message; $('notice').className = `notice${error ? ' error' : ''}`; $('notice').hidden = !message; }
@@ -275,14 +288,17 @@
     const date = new Date(typeof value === 'number' ? (value < 1e12 ? value * 1000 : value) : value);
     return Number.isNaN(date.getTime()) ? '暂无' : date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
-  async function api(path, method = 'GET', body) {
+  async function api(path, method = 'GET', body, signal, extraHeaders = {}) {
     const token=state.token;
+    const timeout = AbortSignal.timeout(60000);
     let response;
-    try { response = await fetch(path, { method, headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(60000) }); }
-    catch (error) { throw new Error(error.name === 'TimeoutError' ? '请求超时，请刷新查看结果，避免重复提交。' : '无法连接网站，请检查 NAS 和网络连接。'); }
-    let data; try { data = await response.json(); } catch { throw new Error('网站返回了无法识别的内容，请检查服务状态。'); }
+    try { response = await fetch(path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extraHeaders, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: signal ? AbortSignal.any([timeout, signal]) : timeout }); }
+    catch (error) { signal?.throwIfAborted(); throw new Error(error.name === 'TimeoutError' ? '请求超时，请刷新查看结果，避免重复提交。' : '无法连接网站，请检查 NAS 和网络连接。'); }
+    if(response.status===204)return null;
+    let data; try { data = await response.json(); } catch { signal?.throwIfAborted(); throw new Error('网站返回了无法识别的内容，请检查服务状态。'); }
+    signal?.throwIfAborted();
     if (!response.ok) {
-      if ((response.status === 401 || response.status === 403) && token===state.token) disconnect();
+      if (response.status === 401 && token && token===state.token && path !== '/api/auth/setup') disconnect();
       throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败（${response.status}），请检查输入或服务状态。`);
     }
     return data;
@@ -302,6 +318,8 @@
   }
   function disconnect() {
     state.authEpoch = (state.authEpoch || 0) + 1;
+    if ($('reveal-token')) $('reveal-token').disabled = true;
+    state.librarySession?.cancel();
     state.comments?.close();
     state.commentAccounts?.reset();
     state.commentEntry?.reset();
@@ -312,7 +330,7 @@
     state.token = ''; state.generation++; state.navigation++;
     $('application').hidden = true; $('connection').hidden = false;
     $('access-key').value = ''; $('script-token').value = ''; $('cookie').value = ''; $('feed').replaceChildren(); $('history-list')?.replaceChildren();
-    $('confirm-key').value = ''; $('legacy-key').value = ''; $('admin-key-form').reset();
+    $('confirm-key').value = ''; $('admin-key-form').reset();
     taskView.update([]);
     for (const id of ['task-detail', 'task-dialog-body']) $(id).replaceChildren();
     for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
@@ -325,42 +343,49 @@
     $('access-description').textContent = setup ? '首次设置后，你就是这间媒体库的管理员。' : '登录抖音收藏库，继续上次没看完的喜欢。';
     $('access-key-label').textContent = setup ? '设置管理员密钥' : '管理员密钥';
     $('access-key').autocomplete = setup ? 'new-password' : 'current-password';
-    $('access-key').minLength = setup ? 8 : 1;
-    $('access-key').placeholder = setup ? '8–128 位英文、数字或符号' : '输入你设置的管理员密钥';
+    $('access-key').minLength = setup ? 6 : 1;
+    $('access-key').maxLength = setup ? 20 : 128;
+    $('access-key').placeholder = setup ? '6–20 位' : '输入你设置的管理员密钥';
     $('confirm-key-field').hidden = !setup; $('confirm-key').required = setup;
-    $('legacy-key-field').hidden = !(setup && state.auth.requires_current_key && !state.token);
-    $('legacy-key').required = !$('legacy-key-field').hidden;
-    $('access-hint').textContent = setup ? '用它登录和管理下载，以后可以在设置中修改。请记好密钥。' : '仅在自己的设备上登录。密钥会保存在当前浏览器。';
+    $('access-hint').textContent = setup ? '管理员密钥需 6–20 位，至少包含一个大写英文字母、一个小写英文字母和一个特殊符号（英文标点），数字可选，不含空白。' : '仅在自己的设备上登录。密钥会保存在当前浏览器。';
     $('connect-button').textContent = setup ? '设置密钥，进入媒体库 ↗' : '进入媒体库 ↗';
   }
   async function initializeConnection() {
     $('connect-button').disabled = true;
     try {
-      state.auth = await api('/api/auth');
-      if (state.auth.setup_required && state.token) {
-        try { await api('/api/status'); } catch { /* An outdated saved key must not block the original-key field. */ }
+      if (state.token) {
+        try {
+          const session = await api('/api/auth/session');
+          if (!session.setup_required) return await connect(undefined, session);
+        } catch (error) {
+          if (state.token) throw error;
+        }
       }
+      state.auth = await api('/api/auth');
       connectionMode(); $('connect-message').textContent = '';
-      if (!state.auth.setup_required && state.token) await connect();
     } catch (error) { $('connect-message').textContent = error.message; $('connect-button').textContent = '重新连接 ↗'; }
     finally { $('connect-button').disabled = false; }
   }
-  async function connect(event) {
+  async function connect(event, session) {
     event?.preventDefault();
-    if (!state.auth) return initializeConnection();
+    if (!state.auth && !session) return initializeConnection();
     const button = $('connect-button'); button.disabled = true; $('connect-message').textContent = '正在连接…';
     try {
       if (event && state.auth.setup_required) {
         const key = $('access-key').value, message = keyError(key, $('confirm-key').value);
         if (message) throw new Error(message);
-        if (!$('legacy-key-field').hidden) state.token = $('legacy-key').value;
         await api('/api/auth/setup', 'POST', { key });
         state.token = key; state.auth.setup_required = false; localStorage.setItem('library_access_key', key);
-        $('confirm-key').value = ''; $('legacy-key').value = ''; connectionMode();
+        $('confirm-key').value = ''; connectionMode();
       } else if (event) state.token = $('access-key').value;
-      const status = await api('/api/status'); localStorage.setItem('library_access_key', state.token);
+      session ??= await api('/api/auth/session');
+      state.auth = session;
+      connectionMode();
+      if (session.setup_required) { $('connect-message').textContent = ''; return; }
+      localStorage.setItem('library_access_key', state.token);
       $('connection').hidden = true; $('application').hidden = false; $('access-key').value = ''; $('connect-message').textContent = '';
-      showStatus(status); await navigate(location.hash.slice(1) || 'library');
+      $('connection-state').textContent = '已连接';
+      await navigate(location.hash.slice(1) || 'library');
     } catch (error) { $('connect-message').textContent = error.message; $('connection').hidden = false; $('application').hidden = true; }
     finally { button.disabled = false; }
   }
@@ -372,8 +397,10 @@
     for (const [name, value] of values) $('system-status').append(element('dt', '', name), element('dd', '', value ?? '暂无'));
   }
   async function navigate(view) {
+    state.librarySession?.cancel();
     state.comments?.close();
     state.commentEntry?.leave();
+    if (state.view === 'settings' && view !== 'settings') showSenderToken();
     const navigation = ++state.navigation;
     if(view==='favorites'&&state.view!==view){$('search-query').value='';$('search-author').value='';}
     state.view = switchView(view, document.querySelectorAll('video'));
@@ -395,11 +422,11 @@
     } catch (error) { if (navigation === state.navigation) notice(error.message, true); }
   }
   let playbackFrame=0,warmTimer=0,activeCard=null,fullscreenCard=null,restoringFullscreen=false,fullscreenRevision=0,playbackCards=new Set();
-  async function fetchCommentBlob(path) {
+  async function fetchCommentBlob(path, signed = false) {
     const token = state.token; let response;
-    try { response = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(60000) }); }
+    try { response = await fetch(signed ? mediaURL(path, location.origin) : path, { headers: signed ? {} : { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(60000) }); }
     catch { throw new Error('无法连接网站，请检查 NAS 和网络连接。'); }
-    if (!response.ok) { if ((response.status === 401 || response.status === 403) && token === state.token) disconnect(); throw new Error('无法读取本地评论文件，请重试。'); }
+    if (!response.ok) { if (!signed && response.status === 401 && token === state.token) disconnect(); throw Object.assign(new Error('无法读取本地评论文件，请重试。'), {status:response.status}); }
     return response.blob();
   }
   state.comments = createCommentsPanel({ document, element, api, binary: fetchCommentBlob, objectURL: globalThis.URL, formatDate, commentEntry: state.commentEntry, openSettings: () => navigate('settings') });
@@ -443,6 +470,25 @@
     if(document.fullscreenElement){document.exitFullscreen()?.catch(()=>{});return;}
     const feed=$('feed');if(!feed.requestFullscreen){notice('当前浏览器不支持全屏。',true);return;}
     fullscreenCard=card;try{feed.requestFullscreen()?.catch(()=>{fullscreenCard=null;notice('无法进入全屏，请重试。',true);});}catch{fullscreenCard=null;notice('无法进入全屏，请重试。',true);}
+  }
+  function openLibraryAuthor(name, authorKey) {
+    $('search-query').value = '';
+    $('search-author').value = ensureLibraryAuthorOption(name, authorKey);
+    return state.view === 'library' ? loadLibrary(true) : navigate('library');
+  }
+  function ensureLibraryAuthorOption(name, authorKey) {
+    const key = typeof authorKey==='string' ? authorKey : '';
+    const kind = key ? 'author_key' : 'author_name';
+    const author = String(key || name || '');
+    if (!author) return '';
+    const value = JSON.stringify([kind, author]);
+    const select = $('search-author');
+    if (![...select.options].some(option => option.value === value)) {
+      const option = new Option(name || author, value);
+      option.libraryAuthor = Object.freeze({kind, value:author});
+      select.append(option);
+    }
+    return value;
   }
   function renderWork(work, position) {
     const card = element('article', 'work'); card.dataset.work = String(work.id);
@@ -501,12 +547,12 @@
           try{
             const query=new URLSearchParams();if(current.forceCompatibility)query.set('force','true');if(retry)query.set('retry','true');
             if(current.playbackWarm&&!current.playbackActive)query.set('warm','true');
-            const result=await api(`${files[index].url}/playback?${query}`);
+            const result=await api(`${files[index].playback_url}?${query}`);
             if(!current.isConnected||current!==media||(!current.playbackActive&&!current.playbackWarm))return;
             if(result.status==='ready'){
-              current.dataset.playbackMode=result.mode;current.playbackStreaming=Boolean(result.streaming);current.playbackReady=true;message.remove();
-              if(current.playbackActive){current.src=mediaURL(result.url,state.token,location.origin);playVisible(current,true);schedulePlayback();}
-              else if(!result.streaming){current.src=mediaURL(result.url,state.token,location.origin);current.preload='auto';}
+              current.dataset.playbackMode=result.mode;current.expiresAt=result.expires_at;current.playbackStreaming=Boolean(result.streaming);current.playbackReady=true;message.remove();
+              if(current.playbackActive){current.src=mediaURL(result.url,location.origin);playVisible(current,true);schedulePlayback();}
+              else if(!result.streaming){current.src=mediaURL(result.url,location.origin);current.preload='auto';}
               else {current.playbackReady=false;poll=setTimeout(()=>current.preparePlayback(),800);}
             }else if(result.status==='failed')failed(result.message);
             else{
@@ -519,15 +565,48 @@
           if(!current.forceCompatibility){current.forceCompatibility=true;current.playbackReady=false;current.removeAttribute('src');current.load();current.preparePlayback();}
           else failed('这个视频暂时无法播放，原文件已保留。');
         }
-        current.addEventListener('error',fallback);
+        let renewedExpiry=0, renewing=false, positionBeforeError=0;
+        async function renewPlayback() {
+          if (renewing || !current.expiresAt || renewedExpiry===current.expiresAt || !current.playbackActive) return false;
+          renewing=true;renewedExpiry=current.expiresAt;
+          const resumeAt=current.currentTime||positionBeforeError, wasPaused=current.userPaused;
+          try {
+            const kind=current.dataset.playbackMode==='compatible'?'work-compatible':'work-original';
+            const signed=await api('/api/media/sign','POST',{kind,work_id:work.id,index});
+            if(current!==media||!current.isConnected||!current.playbackActive)return true;
+            current.expiresAt=signed.expires_at;
+            current.addEventListener('loadedmetadata',()=>{if(resumeAt)current.currentTime=resumeAt;if(!wasPaused)playVisible(current,true);},{once:true});
+            current.src=mediaURL(signed.url,location.origin);
+            return true;
+          } catch { return false; }
+          finally { renewing=false; }
+        }
+        current.addEventListener('timeupdate',()=>{
+          positionBeforeError=current.currentTime||positionBeforeError;
+          if(current.expiresAt*1000<=Date.now()+30000&&!current.playbackStreaming)renewPlayback();
+        });
+        current.addEventListener('error',async()=>{
+          if(renewing)return;
+          if(current.expiresAt*1000<=Date.now()+30000&&await renewPlayback())return;
+          fallback();
+        });
         current.addEventListener('loadeddata',()=>{if(!current.videoWidth)fallback();});
         current.addEventListener('playing',()=>{message.remove();schedulePlayback();});
         current.advancePlayback=()=>{if(current.autoAdvancePending)nextWork(current).catch(error=>notice(error.message,true));};
         current.addEventListener('ended',()=>{if(!current.loop&&!state.comments?.isOpenFor(card)){current.autoAdvancePending=true;current.advancePlayback();}});
       } else { media.alt = work.description || '作品图集'; media.loading = position === 0 || index > 0 ? 'eager' : 'lazy'; }
       if(media.tagName!=='VIDEO'){
-        media.addEventListener('error', () => { notice('图片无法打开，请检查原文件是否仍存在。', true); });
-        try { media.src = mediaURL(files[index].url, state.token, location.origin); } catch (error) { notice(error.message, true); }
+        const image=media, file=files[index];let renewed=false;
+        async function renewImage(){
+          if(renewed)return;renewed=true;
+          try{const signed=await api('/api/media/sign','POST',{kind:'work-original',work_id:work.id,index});
+            if(image===media&&image.isConnected)image.src=mediaURL(signed.url,location.origin);
+          }catch(error){if(image===media)notice(error.message,true);}
+        }
+        image.addEventListener('error', () => { if(!renewed&&file.expires_at*1000<=Date.now()+30000)renewImage();
+          else notice('图片无法打开，请检查原文件是否仍存在。', true); });
+        try { if(file.expires_at && file.expires_at*1000<=Date.now()+30000)renewImage();else image.src=mediaURL(file.url,location.origin); }
+        catch (error) { notice(error.message, true); }
       }
       card.prepend(media);
       if(media.tagName==='VIDEO'&&['library','favorites'].includes(state.view)){const r=card.getBoundingClientRect(),f=$('feed').getBoundingClientRect();if(r.height&&r.top<f.bottom&&r.bottom>f.top&&Math.min(r.bottom,f.bottom)-Math.max(r.top,f.top)>.6*r.height)playVisible(media,!document.hidden);}
@@ -548,7 +627,7 @@
       card.tabIndex = 0; card.append(previous, next);
     }
     const info = element('div', 'work-info'); const author = element('button', '', `@${work.author || '未知作者'}`);
-    author.addEventListener('click', () => { const value = String(work.author_id || work.author || ''); if (![...$('search-author').options].some(option => option.value === value)) $('search-author').append(new Option(work.author || value, value)); $('search-query').value='';$('search-author').value = value;(state.view==='library'?loadLibrary(true):navigate('library')).catch(error => notice(error.message, true)); });
+    author.addEventListener('click', () => openLibraryAuthor(work.author, work.author_key).catch(error => notice(error.message, true)));
     info.append(author, element('p', '', work.description || '这条作品没有文字描述'), element('small', '', `${work.source === 'legacy' ? '原有收藏 · ' : ''}${work.type || '作品'} · ${formatDate(work.created_at)} · 抖音收藏库`)); card.append(info);
     const tools = element('div', 'work-tools');
     const avatar = action(authorInitial(work.author), () => author.click()); avatar.className = 'author-avatar'; avatar.setAttribute('aria-label', `查看${work.author || '作者'}的作品`);
@@ -557,38 +636,100 @@
     const up = action('⌃', () => card.previousElementSibling?.scrollIntoView({ behavior: 'smooth', block: 'start' })); up.className = 'work-tool'; up.setAttribute('aria-label', '上一条作品');
     const down = action('⌄', () => nextWork()); down.className = 'work-tool'; down.setAttribute('aria-label', '下一条作品');
     const comment = action('☰', () => state.comments.open(work, card, comment)); comment.className = 'work-tool'; comment.setAttribute('aria-label', '查看离线评论'); comment.setAttribute('aria-expanded', 'false'); comment.title = '评论';
-    const favorite=action('',async()=>{const value=!work.favorite, generation=state.generation, loading=state.loadingLibrary;await api(`/api/favorites/${encodeURIComponent(work.id)}`,'PUT',{favorite:value});work.favorite=value;paintFavorite();if(state.view==='favorites'&&!value){if(state.comments?.isOpenFor(card))state.comments.close();card.querySelector('video')?.pause();feedObserver.unobserve(card);card.remove();state.items=state.items.filter(w=>w.id!==work.id);state.total--;state.nextOffset=Math.max(0,state.nextOffset-1);if(loading||state.loadingLibrary||generation!==state.generation||!state.items.length)await loadLibrary(true);}});favorite.className='work-tool favorite-tool';
+    const favorite=action('',async()=>{
+      const value=!work.favorite, previous=state.librarySession;
+      await api(`/api/favorites/${encodeURIComponent(work.id)}`,'PUT',{favorite:value});
+      work.favorite=value;paintFavorite();
+      if(state.view==='favorites'&&state.favoriteKind==='works'&&!value){
+        const session=state.librarySession;
+        if(card.isConnected){
+          if(state.comments?.isOpenFor(card))state.comments.close();
+          card.querySelector('video')?.pause();feedObserver.unobserve(card);card.remove();
+          state.items=state.items.filter(w=>w.id!==work.id);
+        }
+        if(session?.controller||session!==previous||!state.items.length)await loadLibrary(true,session?.criteria);
+      }
+    });favorite.className='work-tool favorite-tool';
     function paintFavorite(){favorite.textContent=work.favorite?'♥':'♡';favorite.setAttribute('aria-label',work.favorite?'取消收藏作品':'收藏作品');favorite.setAttribute('aria-pressed',String(Boolean(work.favorite)));}paintFavorite();
     tools.append(avatar, favorite, comment, original, up, down);
     if(gallery){const fullscreen=action('⛶',()=>toggleFullscreen(card));fullscreen.className='work-tool';fullscreen.setAttribute('aria-label','全屏查看');tools.append(fullscreen);}
     card.append(tools);
     feedObserver.observe(card); return card;
   }
-  async function loadLibrary(reset = false) {
-    if(state.view==='favorites'&&state.favoriteKind==='authors')return loadAuthors(true);
-    if(state.loadingLibrary&&!reset)return;
-    state.loadingLibrary = true;
-    const generation = ++state.generation;
-    const offset = reset ? 0 : state.nextOffset;
-    if(reset){state.seed=crypto.getRandomValues(new Uint32Array(1))[0];state.ceiling=null;}
-    const query = new URLSearchParams({ q: $('search-query').value.trim(), author: $('search-author').value, offset: String(offset), limit: '20' });
-    if(state.view==='favorites')query.set('favorite','true');
-    else {query.set('seed',state.seed);if(state.ceiling!==null)query.set('ceiling',state.ceiling);}
+  async function loadLibrary(reset = false, criteria) {
+    if(reset){state.librarySession?.cancel();state.generation++;}
+    if(state.view==='favorites'&&state.favoriteKind==='authors')return reset ? loadAuthors(true) : undefined;
+    if(reset){
+      const select=$('search-author');
+      const option=select.selectedOptions[0];
+      criteria ??= Object.freeze({
+        q:$('search-query').value.trim().slice(0,200), author:option?.libraryAuthor,
+        authorLabel:option?.textContent, favorite:state.view==='favorites'
+      });
+      state.librarySession = {
+        criteria, cursor:null, generation:state.generation, started:false,
+        cancel(){ this.controller?.abort();clearTimeout(this.timer);state.librarySession=null;state.loadingLibrary=state.hasMore=false; }
+      };
+    }
+    const session=state.librarySession;
+    if(!session||(!reset&&(state.loadingLibrary||!state.hasMore)))return;
+    const current=()=>state.librarySession===session&&state.generation===session.generation;
+    const {q,author,authorLabel,favorite}=session.criteria;
+    const feed=$('feed');
+    if(reset){
+      state.comments?.close();
+      for(const video of feed.querySelectorAll('video'))releasePlayback(video);
+      activeCard=null;fullscreenCard=null;playbackCards.clear();clearTimeout(warmTimer);feedObserver.disconnect();
+      state.items=[];state.hasMore=false;
+      const loading=element('p','empty','正在加载作品…');loading.setAttribute('role','status');
+      feed.replaceChildren(loading);feed.scrollTop=0;
+      $('library-label').textContent=author?`@${authorLabel.replace(/^@+/,'')}`:favorite?'我的收藏':q?'搜索结果':'随机推荐';
+      $('back-recommendations').hidden=!author;$('shuffle-library').hidden=Boolean(author)||favorite;
+      $('clear-search').hidden=!q&&!author;
+    }
+    const query=new URLSearchParams({q, favorite:String(favorite), mode:q||author?'search':favorite?'latest':'random', view:'feed', limit:'20'});
+    if(author)query.set(author.kind==='author_key'?'author_key':'author',author.value.slice(0,200));
+    if(session.cursor!==null)query.set('cursor',session.cursor);
+    const controller=new AbortController();
+    clearTimeout(session.timer);
+    session.controller=controller;
+    state.loadingLibrary=true;
     try {
-      const data = await api(`/api/library?${query}`); if (generation !== state.generation || !['library','favorites'].includes(state.view)) return;
-      if (reset) { state.comments?.close();for(const v of $('feed').querySelectorAll('video'))releasePlayback(v);activeCard=null;feedObserver.disconnect(); $('feed').replaceChildren(); $('feed').scrollTop = 0; state.items = []; }
-      state.items.push(...data.items); state.total = data.total;state.nextOffset=data.next_offset;state.ceiling=data.ceiling;state.hasMore=data.has_more;
+      const data=await api(`/api/library/v2?${query}`,'GET',undefined,controller.signal);
+      if(!current()||controller.signal.aborted)return;
+      session.started=true;
+      if(!state.items.length)feed.replaceChildren();
+      const offset=state.items.length;
+      state.items.push(...data.items);session.cursor=data.next_cursor;state.hasMore=Boolean(session.cursor);
       for (const [index, work] of data.items.entries()) {
-        $('feed').append(renderWork(work, offset + index));
-        const value = String(work.author_id || work.author || '');
-        if (value && ![...$('search-author').options].some(option => option.value === value)) $('search-author').append(new Option(work.author || value, value));
+        feed.append(renderWork(work, offset + index));
+        ensureLibraryAuthorOption(work.author, work.author_key);
       }
-      if (!state.items.length) empty($('feed'), state.view==='favorites'?'还没有收藏作品':$('search-query').value || $('search-author').value ? '没有找到这些作品' : '把喜欢的内容收进来', state.view==='favorites'?'在作品右侧点爱心，喜欢的内容会保存在这里。':'添加一条作品链接，或从抖音网页发送。');
-      const author=$('search-author').value;
-      $('library-label').textContent=author?`@${$('search-author').selectedOptions[0].textContent.replace(/^@+/,'')}`:state.view==='favorites'?'我的收藏':$('search-query').value.trim()?'搜索结果':'随机推荐';
-      $('back-recommendations').hidden=!author;$('shuffle-library').hidden=Boolean(author)||state.view==='favorites';
-      $('clear-search').hidden = !$('search-query').value && !$('search-author').value;
-    } finally { if(generation===state.generation){state.loadingLibrary = false;schedulePlayback();} }
+      const indexing=data.page_state==='index_pending';
+      const scanning=data.page_state==='scan_pending';
+      if(!state.items.length){
+        if(indexing||scanning)empty(feed,indexing?'正在建立作者索引':'正在继续搜索','当前结果还没查完。');
+        else empty(feed,favorite?'还没有收藏作品':q||author?'没有找到这些作品':'把喜欢的内容收进来',favorite?'在作品右侧点爱心，喜欢的内容会保存在这里。':'添加一条作品链接，或从抖音网页发送。');
+      }
+      if(state.hasMore&&(indexing||scanning&&(!data.items.length||state.items.length<2))){
+        session.timer=setTimeout(()=>{
+          if(current())loadLibrary().catch(error=>{if(current())notice(error.message,true);});
+        },indexing?3000:150);
+      }
+    } catch(error){
+      if(!current()||controller.signal.aborted)return;
+      if(state.items.length)throw error;
+      state.hasMore=false;
+      const failed=element('div','empty');failed.setAttribute('role','alert');
+      failed.append(element('strong','','作品加载失败'),element('p','',error.message||'请稍后重试。'),
+        action('重试',()=>loadLibrary(true,session.criteria)));
+      feed.replaceChildren(failed);
+    }
+    finally{if(current()){session.controller=null;state.loadingLibrary=false;schedulePlayback();}}
+  }
+  function taskDeleteVersion(version) {
+    if (!Number.isSafeInteger(version) || version < 0) throw new Error('任务版本不可用，请刷新列表后再删除。');
+    return version;
   }
   function taskCard(task) {
     const card = element('article', 'record'); const content = element('div', 'record-content'); const heading = element('div', 'record-title');
@@ -626,13 +767,42 @@
       }
       actions.append(action('接受此任务原项目优选', async () => { await api(`/api/tasks/${encodeURIComponent(task.id)}/confirm`, 'POST'); await loadTasks(); }, true));
     }
-    if (!['completed','cancelled'].includes(task.status)) actions.append(action('取消', async () => { await api(`/api/tasks/${encodeURIComponent(task.id)}/cancel`, 'POST'); await loadTasks(); }));
-    actions.append(action('删除',async()=>{await api(`/api/tasks/${encodeURIComponent(task.id)}`,'DELETE');await loadTasks();notice('任务记录已删除，媒体文件保留。');}));
+    if (!['completed','no_update','cancelled'].includes(task.status)) actions.append(action('取消', async () => { await api(`/api/tasks/${encodeURIComponent(task.id)}/cancel`, 'POST'); await loadTasks(); }));
+    actions.append(action('删除', async () => {
+      const terminal = window.CloudriftTaskView.isTerminal(task) ? 'terminal_only=true&' : '';
+      const condition = `?${terminal}expected_version=${taskDeleteVersion(task.row_version)}`;
+      await api(`/api/tasks/${encodeURIComponent(task.id)}${condition}`, 'DELETE');
+      await loadTasks();
+      notice('任务记录已删除，媒体文件保留。');
+    }));
     card.append(content, actions); return card;
   }
-  const taskView = window.CloudriftTaskView.create({ application: $('application'), makeTaskCard: taskCard, title: taskTitle, loadDetail:id=>api(`/api/tasks/${encodeURIComponent(id)}`), isActive:()=>state.view==='tasks', onBatch:async(action,ids)=>{
+  const taskView = window.CloudriftTaskView.create({ application: $('application'), makeTaskCard: taskCard, title: taskTitle, loadDetail:id=>api(`/api/tasks/${encodeURIComponent(id)}`), isActive:()=>state.view==='tasks', onBatch:async(action,ids,expectedVersions={})=>{
     if (['pause','resume'].includes(action)) { try { await api(`/api/queue/${action}`,'POST');await loadTasks();notice(action==='pause'?'全部任务已暂停，已保存内容保留。':'已继续，队列将按原顺序处理。'); } catch(error) { notice(error.message,true); } return; }
-    try{let changed=0,skipped=0;for(let i=0;i<ids.length;i+=1000){const result=await api('/api/tasks/batch','POST',{action,ids:ids.slice(i,i+1000)});changed+=result.changed.length;skipped+=result.skipped.length;}await loadTasks();notice(`已处理 ${changed} 个任务${skipped?`，${skipped} 个因状态变化或同链接正在处理而跳过`:''}。媒体文件保留。`);}catch(error){notice(error.message,true);}
+    const changed = new Set(), failed = [], errors = [];
+    let skipped = 0;
+    try {
+      if (action === 'delete') ids.forEach(id => taskDeleteVersion(expectedVersions[id]));
+      for (let i = 0; i < ids.length; i += 1000) {
+        const chunk = ids.slice(i, i + 1000);
+        const versions = action === 'delete'
+          ? {expected_versions: Object.fromEntries(chunk.map(id => [id, expectedVersions[id]]))} : {};
+        const result = await api('/api/tasks/batch', 'POST', {action, ids: chunk, ...versions});
+        for (const id of result.changed) changed.add(id);
+        skipped += result.skipped.length;
+        failed.push(...(result.failed || []));
+      }
+    } catch (error) { errors.push(error.message); }
+    try { await loadTasks(); } catch (error) { errors.push(error.message); }
+    if (failed.length) {
+      for (const item of failed) changed.delete(item.id);
+      const details = failed.map(item => `任务 ${item.id}：${item.committed ? '状态已写入，' : ''}${item.reason}`);
+      notice(`批量操作有失败 ${failed.length} 项，成功 ${changed.size} 项，跳过 ${skipped} 项。 ${[...details, ...errors].join('；')}`, true);
+    } else if (errors.length) {
+      notice(errors.join('；'), true);
+    } else {
+      notice(`已处理 ${changed.size} 个任务${skipped ? `，${skipped} 个因状态变化或同链接正在处理而跳过` : ''}。媒体文件保留。`);
+    }
   } });
   async function loadBrowseHistory(reset = false) {
     if (!reset && state.historyBusy) return;
@@ -688,10 +858,11 @@
       const link=element('a','source-link','查看博主主页 ↗');link.href=author.url;link.target='_blank';link.rel='noopener noreferrer';
       content.append(heading,link,element('p', 'muted', `上次下载／检查 ${formatDate(author.last_checked)}`), element('p', 'hint', author.enabled ? `下次更新 ${formatDate(author.next_check)}` : '已留在历史里，不会自动下载。'));
       if (author.last_error) content.append(element('p', 'error', author.last_error));
+      else if (author.last_result) content.append(element('p', 'muted', author.last_result));
       const actions = element('div', 'record-actions');
       const star=action(author.starred?'★ 星标':'☆ 星标',()=>updateAuthor(author,{starred:!author.starred}));star.classList.toggle('is-starred',Boolean(author.starred));star.setAttribute('aria-pressed',String(Boolean(author.starred)));
       const favorite=action(author.favorite?'♥ 已收藏':'♡ 收藏博主',()=>updateAuthor(author,{favorite:!author.favorite}));favorite.setAttribute('aria-pressed',String(Boolean(author.favorite)));favorite.classList.toggle('is-favorite',Boolean(author.favorite));
-      actions.append(star,favorite,action('查看已存作品',async()=>{await navigate('library');const select=$('search-author');if(![...select.options].some(o=>o.value===author.name))select.append(new Option(author.name,author.name));select.value=author.name;$('search-query').value='';await loadLibrary(true);}));
+      actions.append(star, favorite, action('查看已存作品', () => openLibraryAuthor(author.name, author.author_key)));
       const frequency = element('select'); frequency.setAttribute('aria-label', `${author.name || '此博主'}的后续更新`);
       for (const [value, label] of Object.entries(names)) if (value !== 'legacy' || current === 'legacy') frequency.append(new Option(label, value));
       frequency.value = current;
@@ -730,11 +901,12 @@
         $('request-delay-seconds').value = settings.request_delay_seconds ?? 6;
         $('download-concurrency').value = settings.download_concurrency ?? 4;
         state.downloadDir = $('download-dir').value = settings.download_dir; $('download-dir-hint').textContent = `可用范围：${settings.media_root} 及其子目录。修改不搬迁已有文件；更换 NAS 磁盘请修改 Compose 挂载。`;
-        $('script-server').value = location.origin; $('script-token').value = settings.script_token || state.token; $('script-token').type = 'password'; $('reveal-token').textContent = '显示';
+        $('script-server').value = location.origin;
       }),
       api('/api/status').then(status => { if (navigation === state.navigation && state.view === 'settings') showStatus(status); }),
       state.commentAccounts?.refresh().catch(() => { $('comment-account-state').textContent = '无法读取评论账号设置，请刷新重试。'; }),
       state.commentEntry.refreshSettings(),
+      loadSenderTokens(navigation),
       loadLegacy()
     ]);
   }
@@ -747,7 +919,9 @@
     const names = {idle:'等待扫描',scanning:'正在建立旧库目录',completed:'旧库目录已更新',interrupted:'扫描已中断，可继续',failed:'扫描遇到问题'};
     $('legacy-state').textContent = `${names[scan.status] || scan.status}：${counts}${scan.error ? '。'+scan.error : ''}`;
     $('scan-legacy').disabled = scan.status === 'scanning';
-    if (state.view === 'library' && !state.items.length && scan.indexed_works > 0 && !state.loadingLibrary && !$('search-query').value && !$('search-author').value) await loadLibrary(true);
+    const session=state.librarySession;
+    if (state.view==='library'&&session?.started&&!session.criteria.q&&!session.criteria.author&&!state.items.length
+        &&scan.indexed_works>0&&!state.loadingLibrary&&!state.hasMore) await loadLibrary(true,session.criteria);
   }
   $('scan-legacy').addEventListener('click', async () => {
     $('scan-legacy').disabled = true;
@@ -758,6 +932,7 @@
   for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => navigate(button.dataset.view));
   document.querySelector('.brand').addEventListener('click', event => { event.preventDefault(); navigate('library'); });
   $('search-form').addEventListener('submit', event => { event.preventDefault(); loadLibrary(true).catch(error => notice(error.message, true)); });
+  $('search-author').addEventListener('change', () => loadLibrary(true).catch(error => notice(error.message, true)));
   $('clear-search').addEventListener('click', () => { $('search-query').value = ''; $('search-author').value = ''; loadLibrary(true).catch(error => notice(error.message, true)); });
   $('shuffle-library').addEventListener('click',()=>{$('search-query').value='';$('search-author').value='';loadLibrary(true).catch(error=>notice(error.message,true));});
   $('back-recommendations').addEventListener('click',()=>{$('search-query').value='';$('search-author').value='';loadLibrary(true).catch(error=>notice(error.message,true));});
@@ -816,7 +991,6 @@
   $('history-retry').addEventListener('click', () => loadBrowseHistory(!state.historyCursor));
   $('author-sort').addEventListener('change',()=>loadAuthors().catch(error=>notice(error.message,true)));
   for(const button of document.querySelectorAll('[data-favorite-kind]'))button.addEventListener('click',async()=>{
-    state.generation++;
     state.favoriteKind=button.dataset.favoriteKind;
     for(const tab of document.querySelectorAll('[data-favorite-kind]'))tab.setAttribute('aria-pressed',String(tab===button));
     for(const video of $('feed').querySelectorAll('video'))playVisible(video,false);
@@ -860,12 +1034,48 @@
       state.token = key; localStorage.setItem('library_access_key', key); state.auth.setup_required = false;
       event.target.reset(); await loadSettings();
       if ((state.authEpoch || 0) !== epoch || state.token !== key) return;
-      $('admin-key-message').textContent = '已修改。当前浏览器保持登录，请把 抖音收藏库助手 中的旧密钥换成新密钥。';
+      $('admin-key-message').textContent = '已修改。当前浏览器保持登录，旧媒体链接已失效。';
       notice('管理员密钥已修改，旧密钥已失效。');
     } catch (error) { if (current() || ((state.authEpoch || 0) === epoch && state.token === key)) $('admin-key-message').textContent = error.message; }
     finally { button.disabled = false; }
   });
-  $('reveal-token').addEventListener('click', () => { const visible = $('script-token').type === 'password'; $('script-token').type = visible ? 'text' : 'password'; $('reveal-token').textContent = visible ? '隐藏' : '显示'; });
+  function showSenderToken(result) {
+    $('script-token').value=result?.token||'';
+    $('reveal-token').disabled=!result?.token;
+  }
+  async function loadSenderTokens(navigation=state.navigation) {
+    const items=[];let offset=0;
+    do { const page=await api(`/api/auth/scoped-tokens?limit=50&offset=${offset}`);items.push(...page.items);offset=page.next_offset; } while(offset!=null&&navigation===state.navigation&&state.view==='settings');
+    if(navigation!==state.navigation||state.view!=='settings')return;
+    const list=$('sender-token-list');list.replaceChildren();
+    for(const item of items) {
+      const row=element('div','secret-row');
+      row.append(element('span','hint',`${item.name} · ${item.display_prefix}${item.revoked_at?' · 已撤销':''}`));
+      if(!item.revoked_at) row.append(action('轮换',async()=>{
+        const result=await api(`/api/auth/scoped-tokens/${encodeURIComponent(item.id)}/rotate`,'POST');
+        if(navigation!==state.navigation)return;showSenderToken(result);await loadSenderTokens(navigation);
+      }),action('撤销',async()=>{
+        await api(`/api/auth/scoped-tokens/${encodeURIComponent(item.id)}`,'DELETE');
+        if(navigation!==state.navigation)return;showSenderToken();await loadSenderTokens(navigation);
+      }));
+      list.append(row);
+    }
+  }
+  $('issue-sender-token').addEventListener('click', async () => {
+    const name=$('sender-token-name').value.trim(),navigation=state.navigation,button=$('issue-sender-token');
+    if(!name){notice('请填写 Sender 令牌名称。',true);return;}button.disabled=true;
+    try{const result=await api('/api/auth/scoped-tokens','POST',{name,scope:'sender'});
+      if(navigation===state.navigation){showSenderToken(result);$('sender-token-name').value='';await loadSenderTokens(navigation);}
+    }catch(error){notice(error.message,true);}finally{button.disabled=false;}
+  });
+  $('reveal-token').addEventListener('click',async()=>{
+    const input=$('script-token');if(!input.value)return;
+    try{
+      if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(input.value);
+      else{input.select();if(!document.execCommand('copy'))throw new Error();}
+      showSenderToken();notice('Sender 令牌已复制。');
+    }catch{input.select();notice('未能自动复制，请手动复制选中的令牌。',true);}
+  });
   $('feed').addEventListener('keydown', event => {
     if (!['ArrowUp', 'ArrowDown'].includes(event.key) || event.target.closest?.('button,input,select,textarea,a,video,[contenteditable="true"],.comments-panel')) return;
     event.preventDefault(); $('feed').scrollBy({ top: $('feed').clientHeight * (event.key === 'ArrowUp' ? -1 : 1), behavior: 'smooth' });

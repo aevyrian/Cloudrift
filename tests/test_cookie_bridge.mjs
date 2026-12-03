@@ -15,7 +15,7 @@ function browser(hash=`#library-cookie-sync=${nonce}`,withCookie=true){
   }
   const page=new URL(`https://www.douyin.com/jingxuan${hash}`),doc={body:node('body'),createElement:node,querySelector(){return null},querySelectorAll(){return []},addEventListener(){}};
   const context={URL,location:page,document:doc,history:{state:null,replaceState(_s,_t,url){page.href=new URL(url,page.href).href}},innerWidth:1200,innerHeight:800,
-    GM_getValue:(key,fallback)=>({library_server:'http://nas.example:8090',library_token:'test-key'}[key]??fallback),GM_setValue(){},GM_registerMenuCommand(){},
+    GM_getValue:(key,fallback)=>({library_server:'http://nas.example:8090',library_sender_token:'test-key'}[key]??fallback),GM_setValue(){},GM_registerMenuCommand(){},
     GM_xmlhttpRequest(request){requests.push(request)},ResizeObserver:class{observe(){}disconnect(){}},MutationObserver:class{observe(){}disconnect(){}},
     addEventListener(){},requestAnimationFrame(){return 1},cancelAnimationFrame(){},setTimeout(){return 1},clearTimeout(){},setInterval(){}};
   context.window={close(){closes.push(true)}};

@@ -7,12 +7,20 @@ services:
         CLOUDRIFT_VERSION: "${CLOUDRIFT_VERSION:-1.4.13}"
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8090}:8090"
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8090}:8090"
     environment:
       APP_TOKEN: "${APP_TOKEN:-}"
+      APP_TOKEN_FILE: "${APP_TOKEN_FILE:-}"
+      APP_DATA_KEY: "${APP_DATA_KEY:-}"
+      APP_DATA_KEY_FILE: "${APP_DATA_KEY_FILE:-}"
+      APP_TRUSTED_PROXY_CIDRS: "${APP_TRUSTED_PROXY_CIDRS:-}"
       APP_DATA: /data
       APP_MEDIA: /media
       APP_CORE: /app/vendor/TikTokDownloader
+      APP_REQUEST_DRAIN_TIMEOUT_S: "${APP_REQUEST_DRAIN_TIMEOUT_S:-8}"
+      APP_CATALOG_FTS: "${APP_CATALOG_FTS:-1}"
+      APP_CATALOG_INDEX_MAX_BYTES: "${APP_CATALOG_INDEX_MAX_BYTES:-536870912}"
+      APP_CATALOG_CHANGE_CAPACITY: "${APP_CATALOG_CHANGE_CAPACITY:-65536}"
       TZ: Asia/Taipei
     volumes:
       - ${APP_DATA_DIR:-./data}:/data

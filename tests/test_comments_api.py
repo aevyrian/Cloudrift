@@ -1,17 +1,22 @@
 import asyncio
+import io
+import json
 import tempfile
 import unittest
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from fastapi.responses import FileResponse
 
-from app.main import make_app
+from app.comment_assets import export_snapshot
+from app.main import ExportFileResponse, make_app
 from test_comment_fixtures import setup_comment_accounts
 
 
-WORK = '7431234567890123456'
+WORK = '7000000000000000007'
 
 
 @asynccontextmanager
@@ -24,12 +29,12 @@ class CommentApiTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.app = make_app(root / 'data', root / 'media', token='test-comments-key')
+        self.app = make_app(root / 'data', root / 'media', token='test-comments-k_V9!7')
         self.app.router.lifespan_context = no_lifespan
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        self.auth = {'Authorization': 'Bearer test-comments-key'}
+        self.auth = {'Authorization': 'Bearer test-comments-k_V9!7'}
         self.store = self.app.state.store
         self.store.save_work({'id': WORK, 'desc': 'local work', 'type': '视频'}, ['video.mp4'])
         setup_comment_accounts(self.store)
@@ -42,9 +47,9 @@ class CommentApiTests(unittest.TestCase):
         for method, url in routes:
             kwargs = {'json': {'action': 'save'}} if method == 'post' and url == self.url else {}
             with self.subTest(url=url):
-                response = getattr(self.client, method)(url, params={'token': 'test-comments-key'}, **kwargs)
+                response = getattr(self.client, method)(url, params={'token': 'test-comments-k_V9!7'}, **kwargs)
                 self.assertEqual(response.status_code, 401)
-                self.assertNotIn('test-comments-key', response.text)
+                self.assertNotIn('test-comments-k_V9!7', response.text)
 
     def test_open_only_reads_and_manual_save_does_not_create_media_task(self):
         with patch.object(self.app.state.service.core, 'comment_page', new=AsyncMock()) as network:
@@ -93,6 +98,49 @@ class CommentApiTests(unittest.TestCase):
                 response = self.client.get(self.url + '/export?format=zip', headers={**self.auth, 'Range': value})
                 self.assertEqual(response.status_code, status)
                 self.assertFalse(list((self.store.root / 'comment-exports').glob('*')))
+
+    def test_zip_delivery_does_not_open_generated_file_by_path(self):
+        with patch.object(FileResponse, '_open_file', side_effect=AssertionError('path reopen is not allowed')):
+            response = self.client.get(self.url + '/export?format=zip', headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            self.assertEqual(json.loads(archive.read('comments.json'))['work_id'], WORK)
+        self.assertFalse(list((self.store.root / 'comment-exports').glob('*')))
+
+
+class ExportFileResponseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disconnect_and_send_error_close_the_original_handle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for disconnect in (True, False):
+                with self.subTest(disconnect=disconnect):
+                    handle, mime, filename = export_snapshot({'work_id': WORK}, tmp, 'zip')
+                    self.addCleanup(handle.close)
+                    response = ExportFileResponse(handle, media_type=mime, filename=filename, headers={})
+                    started = asyncio.Event()
+                    scope = {'type': 'http', 'method': 'GET', 'headers': [],
+                             'extensions': {'http.response.pathsend': {}},
+                             'asgi': {'spec_version': '2.3' if disconnect else '2.4'}}
+
+                    async def send(message):
+                        if message['type'] == 'http.response.start':
+                            started.set()
+                        else:
+                            self.assertEqual(message['type'], 'http.response.body')
+                            if disconnect:
+                                await asyncio.Future()
+                            raise OSError('client closed')
+
+                    async def receive():
+                        await started.wait()
+                        return {'type': 'http.disconnect'}
+
+                    if disconnect:
+                        await asyncio.wait_for(response(scope, receive, send), 1)
+                    else:
+                        with self.assertRaises(OSError):
+                            await response(scope, receive, send)
+                    self.assertTrue(handle.closed)
+                    self.assertFalse(list((Path(tmp) / 'comment-exports').iterdir()))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,295 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { section, toAuthorIdentity, toLocalWorkId, validateMediaUrl } from '../contracts.ts';
+import type { FeatureContext, PageSlotProps } from '../contracts.ts';
+import { Dialog, EmptyState, Icon } from '../../ui/index.ts';
+import { dateLabel, errorText, useAction } from '../settings/shared.ts';
+import { CommentBatch } from '../comments/CommentBatch.tsx';
+import { feedPath, findManagementAuthor, frequencies, frequencyOf, mergeFeed } from './model.ts';
+import type { Author, CursorPage, FeedWork } from './model.ts';
+
+function coverUrl(work: FeedWork, origin: string) {
+  if (!work.cover) return undefined;
+  try {
+    const url = validateMediaUrl(work.cover.url, origin);
+    return url.startsWith('/api/media/' + work.work_id + '/') ? url : undefined;
+  } catch { return undefined; }
+}
+function FeedCard({ work, origin, play }: { work: FeedWork; origin: string; play(): void }) {
+  const cover = coverUrl(work, origin);
+  const [failed, setFailed] = useState<string>();
+  return <button type="button" className="pc-feed-card" data-work-id={work.work_id} onClick={play}>
+    <span className="pc-cover">{cover && failed !== cover
+      ? <img src={cover} loading="lazy" alt="" onError={() => setFailed(cover)} />
+      : <><Icon name={work.image_count ? 'grid' : 'play'} /><span>{work.image_count ? '图集' : '视频'}</span></>}</span>
+    <strong>{work.title || '未命名作品'}</strong><span className="muted">{work.author_name || '未署名'}</span>
+    <span className="small muted">入库 {dateLabel(work.ingested_at)}</span>
+  </button>;
+}
+
+export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
+  const { Header, context, route, active } = props;
+  const api = context.apiClient;
+  const management = route.query.tab === 'authors';
+  const author = toAuthorIdentity(route.query.author_key ?? '') ?? '';
+  const [authors, setAuthors] = useState<Author[]>([]);
+  const [registered, setRegistered] = useState<Author[]>([]);
+  const [authorsError, setAuthorsError] = useState('');
+  const [authorLoading, setAuthorLoading] = useState(true);
+  const [watermarks, setWatermarks] = useState<Author[]>([]);
+  const [watermarkError, setWatermarkError] = useState('');
+  const [items, setItems] = useState<FeedWork[]>([]);
+  const currentFeed = useRef<FeedWork[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState('');
+  const [loading, setLoading] = useState(!management);
+  const [revision, refresh] = useState(0);
+  const [authorRevision, refreshAuthors] = useState(0);
+  const [starred, setStarred] = useState(false);
+  const [query, setQuery] = useState('');
+  const request = useRef<AbortController | null>(null);
+  const [watermarkCursor, setWatermarkCursor] = useState<string | null>(null);
+  const [watermarkLoading, setWatermarkLoading] = useState(false);
+  const watermarkRequest = useRef<AbortController | null>(null);
+  const addedByFeed = items.flatMap(work => {
+    const identity = toAuthorIdentity(work.author_key);
+    return identity ? [[identity, work.author_name || identity] as const] : [];
+  });
+  const trustedAuthors = new Map([...addedByFeed, ...[...watermarks, ...registered].flatMap(item => {
+    const identity = toAuthorIdentity(item.author_key ?? '');
+    return identity ? [[identity, item.name || identity] as const] : [];
+  })]);
+  if (author && !trustedAuthors.has(author)) trustedAuthors.set(author, author);
+
+  useEffect(() => {
+    if (!active) return;
+    const abort = new AbortController();
+    setAuthorLoading(true);
+    void api.request<Author[]>('/api/authors', { signal: abort.signal }).then(result => {
+      if (!abort.signal.aborted) { setRegistered(result); setAuthors(result); setAuthorsError(''); }
+    }).catch(e => { if (!abort.signal.aborted) setAuthorsError(errorText(e)); }).finally(() => {
+      if (!abort.signal.aborted) setAuthorLoading(false);
+    });
+    return () => abort.abort();
+  }, [api, active, authorRevision]);
+
+  async function loadWatermarks(next?: string) {
+    watermarkRequest.current?.abort();
+    const abort = new AbortController();
+    watermarkRequest.current = abort;
+    setWatermarkLoading(true);
+    try {
+      const params = new URLSearchParams({ limit: '100' });
+      if (next) params.set('cursor', next);
+      const result = await api.request<CursorPage<Author>>('/api/subscriptions/authors?' + params, { signal: abort.signal });
+      if (!abort.signal.aborted) {
+        setWatermarks(previous => next ? [...previous, ...result.items] : result.items);
+        setWatermarkCursor(result.next_cursor);
+        setWatermarkError('');
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) setWatermarkError(errorText(e));
+    } finally {
+      if (!abort.signal.aborted) setWatermarkLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (!active) return;
+    void loadWatermarks();
+    return () => { watermarkRequest.current?.abort(); };
+  }, [api, active, authorRevision]);
+
+  async function loadFeed(next?: string, background = false) {
+    if (background && (document.visibilityState === 'hidden' || request.current)) return;
+    request.current?.abort();
+    const abort = new AbortController();
+    request.current = abort;
+    if (!background) setLoading(true);
+    try {
+      const page = await api.request<CursorPage<FeedWork>>(feedPath(author, next), { signal: abort.signal });
+      if (!abort.signal.aborted) {
+        const verified = page.items.filter(work => toLocalWorkId(work.work_id) && toAuthorIdentity(work.author_key)
+          && (!author || work.author_key === author));
+        const previous = currentFeed.current;
+        const overlap = background && verified.some(work => previous.some(row => row.work_id === work.work_id));
+        const updated = next ? mergeFeed(previous, verified) : overlap ? mergeFeed(verified, previous) : mergeFeed([], verified);
+        currentFeed.current = updated;
+        setItems(updated);
+        if (!overlap) setCursor(page.has_more ? page.next_cursor : null);
+        setFeedError('');
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) setFeedError(errorText(e));
+    } finally {
+      if (request.current === abort) request.current = null;
+      if (!abort.signal.aborted && !background) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (!active || management) return;
+    request.current = null;
+    const retain = props.returnAnchor?.filters.author_key === (author || undefined);
+    if (!retain) { setCursor(null); setItems([]); currentFeed.current = []; }
+    if (retain && props.returnAnchor && items.length) void loadFeed(undefined, true);
+    else void loadFeed();
+    const timer = setInterval(() => void loadFeed(undefined, true), 30000);
+    return () => { request.current?.abort(); clearInterval(timer); };
+  }, [api, active, management, author, revision]);
+
+  const anchor = props.returnAnchor;
+  useEffect(() => {
+    if (active && !management && anchor && items.some(row => row.work_id === anchor.localWorkId)) {
+      props.restoreAnchor(anchor);
+      props.acknowledgeReturnAnchor(anchor);
+    }
+  }, [active, anchor, items, management]);
+
+  const select = (tab: string, key = author) => context.navigate(section('subscriptions', {
+    ...(tab === 'authors' ? { tab } : {}), ...(key ? { author_key: key } : {}),
+  }));
+  const play = (work: FeedWork) => {
+    const id = toLocalWorkId(work.work_id);
+    if (!id) return;
+    const card = props.viewportRef.current?.querySelector<HTMLElement>('[data-work-id="' + id + '"]');
+    const backAnchor = card && props.captureAnchor({
+      card, localWorkId: id, queryKey: feedPath(author), filters: author ? { author_key: author } : {}, cursor,
+      nearbyWorkIds: items.slice(Math.max(0, items.indexOf(work) - 1), items.indexOf(work) + 2)
+        .map(row => toLocalWorkId(row.work_id)).filter((value): value is NonNullable<typeof value> => value !== undefined && value !== id),
+    });
+    context.openPlayer(id, { route, queryKey: feedPath(author), anchor: backAnchor ?? undefined, workIds: items.flatMap(row => {
+      const local = toLocalWorkId(row.work_id); return local ? [local] : [];
+    }), nextCursor: cursor });
+  };
+  const changed = () => refreshAuthors(n => n + 1);
+  const verified = new Map(watermarks.map(row => [row.id, row.author_key]));
+  const located = management ? findManagementAuthor(route.query, authors, verified) : undefined;
+  const needsRegistration = !located && !authorLoading && !authorsError && Boolean(author || route.query.author_id);
+  const suggestedUrl = needsRegistration && author.startsWith('sec_uid:') ? 'https://www.douyin.com/user/' + author.slice(8) : undefined;
+  const visible = authors.filter(a => a.id === located?.id || ((!starred || a.starred) &&
+    (!query.trim() || (a.name + ' ' + a.url).toLowerCase().includes(query.trim().toLowerCase()))));
+  return <>
+    <Header title="订阅" />
+    <section className="pc-page pc-stack">
+      <div className="pc-tools" aria-label="订阅视图">
+        <button type="button" className="chip" aria-pressed={!management} onClick={() => select('feed')}>新作品</button>
+        <button type="button" className="chip" aria-pressed={management} onClick={() => select('authors')}>博主管理</button>
+      </div>
+      {management ? <>
+        {needsRegistration && <p className="muted">尚未找到对应的博主登记，可在下方添加。</p>}
+        <AddAuthor key={author} context={context} changed={changed} suggestedUrl={suggestedUrl} />
+        <div className="pc-tools">
+          <input className="field" aria-label="搜索已登记博主" placeholder="搜索已登记博主" value={query} onChange={e => setQuery(e.target.value)} />
+          <button className="chip" type="button" aria-pressed={starred} onClick={() => setStarred(!starred)}>仅星标</button>
+          <button className="btn" type="button" onClick={changed}>刷新博主</button>
+        </div>
+        {authorsError && <p role="alert" className="pc-error">{authorsError}</p>}
+        {watermarkError && <p className="muted">收藏博主的确认身份暂不可用 · {watermarkError}</p>}
+        {authorLoading && <p role="status">正在读取已登记博主…</p>}
+        <div className="pc-list">{visible.map(item => <AuthorRow key={item.id} author={item}
+          identity={item.author_key ?? verified.get(item.id)} located={active && item.id === located?.id}
+          context={context} changed={changed} />)}</div>
+        {!visible.length && !authorsError && !authorLoading && <EmptyState title={query || starred ? '没有匹配的博主' : '还没有登记博主'} />}
+        <CommentBatch context={context} active={active} />
+      </> : <>
+        <div className="pc-tools">
+          <select aria-label="筛选已确认作者" className="select" value={author} onChange={e => select('feed', e.target.value)}>
+            <option value="">全部已确认作者</option>
+            {[...trustedAuthors].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+          <button className="btn" type="button" disabled={loading} onClick={() => refresh(n => n + 1)}>刷新</button>
+          {watermarkCursor && <button className="btn" type="button" disabled={watermarkLoading} onClick={() => void loadWatermarks(watermarkCursor)}>加载更多作者筛选项</button>}
+        </div>
+        <p className="muted">已从抖音发现并保存的订阅作品，按本站入库时间排列。</p>
+        {feedError && <p role="alert" className="pc-error">{feedError}</p>}
+        {loading && <p role="status">正在读取订阅新作品…</p>}
+        {!!items.length && <div className="pc-feed">{items.map(work => <FeedCard key={work.work_id} work={work} origin={api.origin} play={() => play(work)} />)}</div>}
+        {!items.length && !loading && !feedError && <EmptyState title="暂时没有已确认的新作品" detail="任务完成或手动补齐不会计入订阅动态。" />}
+        {cursor && <button type="button" className="btn pc-fit" disabled={loading} onClick={() => void loadFeed(cursor)}>加载更多作品</button>}
+      </>}
+    </section>
+  </>;
+}
+
+function AddAuthor({ context, changed, suggestedUrl }: { context: FeatureContext; changed(): void; suggestedUrl?: string }) {
+  const [editedUrl, setUrl] = useState<string>();
+  const url = editedUrl ?? suggestedUrl ?? '';
+  const [frequency, setFrequency] = useState('once');
+  const action = useAction();
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!url.trim()) return;
+    void action.run(async () => {
+      const author = await context.apiClient.request<Author>('/api/authors', { method: 'POST', body: { url: url.trim(), frequency } });
+      setUrl(''); changed();
+      await context.apiClient.request('/api/authors/' + encodeURIComponent(author.id) + '/check', { method: 'POST' });
+      changed();
+      context.showToast({ message: frequency === 'once' ? '博主已登记，已提交一次检查' : '订阅已保存，已提交首次检查' });
+    });
+  }
+  return <form className="pc-panel pc-stack" onSubmit={submit}>
+    <h2>添加订阅博主</h2>
+    <div className="pc-tools">
+      <input className="field pc-flex" required aria-label="博主分享链接或主页链接" placeholder="粘贴博主分享链接或主页链接" value={url} onChange={e => setUrl(e.target.value)} maxLength={2000} />
+      <select className="select" aria-label="新增博主的检查周期" value={frequency} onChange={e => setFrequency(e.target.value)}>
+        {frequencies.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+      <button className="btn primary" disabled={action.busy}>添加博主</button>
+    </div>
+    {action.error && <p className="pc-error" role="alert">{action.error}</p>}
+  </form>;
+}
+function AuthorRow({ author, identity, located, context, changed }: {
+  author: Author; identity?: string | null; located: boolean; context: FeatureContext; changed(): void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const [batch, setBatch] = useState(false);
+  const summary = useRef<HTMLElement>(null);
+  const action = useAction();
+  useEffect(() => {
+    if (!located) return;
+    summary.current?.scrollIntoView({ block: 'center' });
+    summary.current?.focus({ preventScroll: true });
+  }, [located]);
+  const key = toAuthorIdentity(identity ?? '');
+  const path = '/api/authors/' + encodeURIComponent(author.id);
+  const patch = (body: object) => void action.run(async () => {
+    await context.apiClient.request(path, { method: 'PATCH', body }); changed();
+  });
+  return <article className="pc-record pc-stack">
+    <div className="pc-tools">
+      {key ? <button type="button" className="pc-text-button" onClick={() => context.navigate({ name: 'author', authorKey: key, query: {} })}>{author.name || '未命名博主'}</button>
+        : <strong>{author.name || '博主身份待确认'}</strong>}
+      <span className="pc-tag">{author.enabled ? '追更中' : '仅一次 · 未定期追更'}</span>
+      <button type="button" className="chip" aria-pressed={author.starred} disabled={action.busy} onClick={() => patch({ starred: !author.starred })}>星标</button>
+      <button type="button" className="chip" aria-pressed={author.favorite} disabled={action.busy} onClick={() => patch({ favorite: !author.favorite })}>收藏</button>
+    </div>
+    <p className="muted">最近检查 {dateLabel(author.last_checked)} · 下次检查 {author.enabled ? dateLabel(author.next_check) : '无定期检查'}</p>
+    {author.last_error ? <p className="pc-error">{author.last_error}</p> : author.last_result && <p className="muted">{author.last_result}</p>}
+    <details open={located || undefined}>
+      <summary ref={summary}>管理博主</summary>
+      <div className="pc-tools pc-inset">
+        <label className="pc-control">订阅周期 <select className="select" value={frequencyOf(author)} disabled={action.busy} onChange={e => patch({ frequency: e.target.value })}>
+          {frequencies.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {frequencyOf(author) === 'custom' && <option value="custom">既有周期 · {author.interval_minutes} 分钟</option>}
+        </select></label>
+        <button className="btn" type="button" disabled={action.busy} onClick={() => patch({ enabled: !author.enabled })}>{author.enabled ? '暂停追更' : '启用原周期'}</button>
+        <button className="btn" type="button" disabled={action.busy} onClick={() => void action.run(async () => {
+          await context.apiClient.request(path + '/check', { method: 'POST' }); changed();
+          context.showToast({ message: '已提交检查，同链接活动任务会复用。' });
+        })}>立即检查补齐</button>
+        <button className="btn" type="button" onClick={() => context.navigate(section('workbench', { author_id: author.id }))}>查看任务</button>
+        <button className="btn" type="button" onClick={() => setBatch(true)}>批量补评</button>
+        <button className="btn pc-danger" type="button" onClick={() => setConfirm(true)}>删除博主登记</button>
+      </div>
+    </details>
+    {action.error && <p role="alert" className="pc-error">{action.error}</p>}
+    {confirm && <Dialog title="删除博主登记" onClose={() => { if (!action.busy) setConfirm(false); }}>
+      <div className="pc-stack"><p>移除该博主的登记和追更设置，不删除本地媒体。</p>
+        {action.error && <p role="alert" className="pc-error">{action.error}</p>}
+        <button type="button" className="btn primary pc-fit" disabled={action.busy} onClick={() => void action.run(async () => {
+          await context.apiClient.request(path, { method: 'DELETE' }); setConfirm(false); changed();
+        })}>确认删除登记</button></div>
+    </Dialog>}
+    {batch && <Dialog title="补全博主离线评论" onClose={() => setBatch(false)}><CommentBatch context={context} author={author} /></Dialog>}
+  </article>;
+}

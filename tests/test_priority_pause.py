@@ -9,8 +9,9 @@ from fastapi.testclient import TestClient
 from app.cookie_sync import CookieSync
 from app.main import JobService, make_app
 from app.store import Store
+from app.security import Principal
 
-WORK = '7431234567890123456'
+WORK = '7000000000000000007'
 
 
 class BusyCore:
@@ -42,7 +43,7 @@ class PriorityPauseTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.store = Store(root / 'data')
-        self.store.set_setting('access_token', 'test-owner-key')
+        self.store.security_store.complete_setup('test-owner-key_V9!7')
         self.store.set_setting('cookie', 'sessionid=old')
         self.core = BusyCore(root / 'media')
         self.service = JobService(self.store, self.core, self.core.root)
@@ -55,7 +56,7 @@ class PriorityPauseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pause_current_and_all_preserve_files_and_cooldown(self):
         job, worker = await self.active_job()
-        second = self.store.create_task('7431234567890123457', 'detail')
+        second = self.store.create_task('7000000000000000008', 'detail')
         self.store.set_setting('queue_resume_at', 123)
         changed = await self.service.pause_all()
         await worker
@@ -69,12 +70,12 @@ class PriorityPauseTests(unittest.IsolatedAsyncioTestCase):
     async def test_cookie_sync_preempts_busy_download_and_requeues_it(self):
         job, worker = await self.active_job()
         sync = CookieSync(self.store, self.service)
-        request = await sync.create('test-owner-key')
+        request = await sync.create(Principal('admin', 1))
         with patch('app.cookie_sync.verify_cookie', return_value=True):
-            sync.submit(request['id'], 'test-owner-key', cookie='sessionid=new')
+            await sync.submit(request['id'], Principal('admin', 1), cookie='sessionid=new')
             await asyncio.wait_for(sync.task, 2)
         await worker
-        self.assertEqual(sync.view(request['id'], 'test-owner-key')['status'], 'success')
+        self.assertEqual((await sync.view(request['id'], Principal('admin', 1)))['status'], 'success')
         self.assertEqual(self.store.setting('cookie'), 'sessionid=new')
         self.assertEqual(self.store.task(job['id'])['status'], 'queued')
         self.assertFalse(self.service.configuration_pending)
@@ -83,41 +84,42 @@ class PriorityPauseTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_cookie_keeps_old_value_and_user_pause_wins(self):
         job, worker = await self.active_job()
         sync = CookieSync(self.store, self.service)
-        request = await sync.create('test-owner-key')
+        request = await sync.create(Principal('admin', 1))
 
         async def invalid(cookie):
             self.store.pause_queue()
             return False
 
         with patch('app.cookie_sync.verify_cookie', side_effect=invalid):
-            sync.submit(request['id'], 'test-owner-key', cookie='sessionid=invalid')
+            await sync.submit(request['id'], Principal('admin', 1), cookie='sessionid=invalid')
             await asyncio.wait_for(sync.task, 2)
         await worker
         self.assertEqual(self.store.setting('cookie'), 'sessionid=old')
         self.assertEqual(self.store.task(job['id'])['status'], 'paused')
-        self.assertEqual(sync.view(request['id'], 'test-owner-key')['reason'], 'verify_failed')
+        self.assertEqual((await sync.view(request['id'], Principal('admin', 1)))['reason'], 'verify_failed')
 
 
 class PauseApiTests(unittest.TestCase):
     def test_pause_resume_apis_and_global_pause_covers_new_jobs(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
-            app=make_app(root/'data',root/'media',token='test-owner-key')
+            app=make_app(root/'data',root/'media',token='test-owner-key_V9!7')
             @asynccontextmanager
             async def idle(app):
                 yield
             app.router.lifespan_context=idle
-            auth={'Authorization':'Bearer test-owner-key'}
+            auth={'Authorization':'Bearer test-owner-key_V9!7'}
             with TestClient(app) as client:
                 first=client.post('/api/tasks',headers=auth,json={'link':WORK}).json()
                 self.assertEqual(client.post('/api/queue/pause').status_code,401)
                 self.assertEqual(client.post('/api/queue/pause',headers=auth).json()['changed'],[first['id']])
-                second=client.post('/api/tasks',headers=auth,json={'link':'7431234567890123457'}).json()
+                second=client.post('/api/tasks',headers=auth,json={'link':'7000000000000000008'}).json()
                 self.assertEqual(second['status'],'paused')
                 self.assertEqual(client.post(f"/api/tasks/{first['id']}/resume",headers=auth).json()['status'],'queued')
                 self.assertEqual(app.state.store.task(second['id'])['status'],'paused')
                 self.assertEqual(client.post(f"/api/tasks/{first['id']}/pause",headers=auth).json()['status'],'paused')
-                self.assertEqual(set(client.post('/api/queue/resume',headers=auth).json()['changed']),{first['id'],second['id']})
+                self.assertEqual(client.post('/api/queue/resume',headers=auth).json()['changed'], [second['id']])
+                self.assertEqual(app.state.store.task(first['id'])['pause_source'], 'manual')
 
 
 if __name__ == '__main__':

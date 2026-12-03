@@ -6,9 +6,20 @@
 .venv/
 __pycache__/
 *.py[cod]
-data/
-media/
-dist/
+/data/
+/media/
+/dist/
+/backups/
+/release.local.json
+/frontend/dist/
+/frontend/node_modules/
+/frontend/artifacts/
+*.sqlite*
+*.db
+*.log
+*.pem
+*.key
+*cookies.json
 vendor/TikTokDownloader/Volume/
 .env
 .env.*
@@ -23,3 +34,5 @@ tools/ffmpeg/*
 
 tools/vaapi/*
 !tools/vaapi/.gitkeep
+!tools/ffmpeg/source-manifest.json
+!tools/ffmpeg/debian-lock.json

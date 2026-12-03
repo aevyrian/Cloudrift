@@ -75,7 +75,7 @@ class DetailTikTok(APITikTok):
                 self.response = d
         except KeyError:
             self.log.error(
-                _("数据解析失败，请告知作者处理: {data}").format(data=data_dict)
+                _("数据解析失败，请告知作者处理")
             )
 
 

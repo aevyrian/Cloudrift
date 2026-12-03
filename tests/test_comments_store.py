@@ -6,7 +6,7 @@ from app.store import Store
 from test_comment_fixtures import setup_comment_accounts
 
 
-WORK = '7431234567890123456'
+WORK = '7000000000000000007'
 
 
 def item(cid, root='', reply_to='', attachments=None):
@@ -32,7 +32,7 @@ class CommentStoreTests(unittest.TestCase):
             db.execute('INSERT INTO work_aliases VALUES (?,?)', (WORK, 'legacy-one'))
         self.assertEqual(self.store.comment_work_id('legacy-one'), WORK)
         with self.store.connect() as db:
-            db.execute('INSERT INTO work_aliases VALUES (?,?)', ('7431234567890123457', 'legacy-one'))
+            db.execute('INSERT INTO work_aliases VALUES (?,?)', ('7000000000000000008', 'legacy-one'))
         self.assertIsNone(self.store.comment_work_id('legacy-one'))
 
     def test_page_checkpoint_atomic_and_local_pagination_hides_sources(self):
@@ -85,6 +85,7 @@ class CommentStoreTests(unittest.TestCase):
         # Simulate the previously released database while a replacement was in flight.
         with self.store.connect() as db:
             db.execute("UPDATE comment_assets SET status='pending' WHERE id=?", (asset['id'],))
+            db.execute('DROP INDEX comment_pending_asset')
             db.execute('ALTER TABLE comment_assets DROP COLUMN refresh_pending')
         restored = Store(self.store.root).comment_asset(asset['id'])
         self.assertEqual((restored['status'], restored['relative_path'], restored['refresh_pending']),

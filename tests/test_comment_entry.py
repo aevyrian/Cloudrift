@@ -34,18 +34,18 @@ class CommentEntryTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/comment-channel').json(), {'channel': 'core'})
 
     def test_targets_use_verified_ids_and_skip_unidentified_or_ambiguous(self):
-        work1, work2 = '7431234567890123456', '7431234567890123457'
+        work1, work2 = '7000000000000000007', '7000000000000000008'
         self.store.save_works([
             ({'id': work1, 'sec_uid': 'SEC_user_123', 'nickname': '同名'}, ['a']),
             ({'id': 'legacy-ok', 'uid': '111', 'nickname': '同名'}, ['b']),
             ({'id': 'legacy-unknown', 'uid': '111', 'nickname': '同名'}, ['c']),
             ({'id': 'legacy-ambiguous', 'uid': '111', 'nickname': '同名'}, ['d']),
-            ({'id': '7431234567890123458', 'sec_uid': 'OTHER_user', 'nickname': '同名'}, ['e']),
+            ({'id': '7000000000000000009', 'sec_uid': 'OTHER_user', 'nickname': '同名'}, ['e']),
         ])
         task = self.store.create_task(self.url, 'author', author_id=self.author['id'])
         self.store.update_task(task['id'], preview=[{'sec_uid': 'SEC_user_123', 'uid': '111'}])
         with self.store.connect() as db:
-            db.executemany('INSERT INTO work_aliases VALUES (?,?)', [(work2, 'legacy-ok'), ('7431234567890123459', 'legacy-ambiguous'), ('7431234567890123460', 'legacy-ambiguous')])
+            db.executemany('INSERT INTO work_aliases VALUES (?,?)', [(work2, 'legacy-ok'), ('7000000000000000010', 'legacy-ambiguous'), ('7000000000000000011', 'legacy-ambiguous')])
         result = self.client.get('/api/authors/a1/comment-targets').json()
         self.assertEqual({item['real_id'] for item in result['targets']}, {work1, work2})
         self.assertEqual((result['matched'], result['skipped'], result['identity_limited']), (2, 2, False))

@@ -1,3 +1,4 @@
+from copy import deepcopy
 from json import dump, load
 from json.decoder import JSONDecodeError
 from platform import system
@@ -17,6 +18,7 @@ __all__ = ["Settings"]
 
 
 class Settings:
+    SECRET_KEYS = ("cookie", "cookie_tiktok", "proxy", "proxy_tiktok", "twc_tiktok")
     encode = "UTF-8-SIG" if system() == "Windows" else "UTF-8"
     default = {
         "accounts_urls": [
@@ -143,7 +145,8 @@ class Settings:
         ),
     )  # 兼容旧版本配置文件
 
-    def __init__(self, root: "Path", console: "ColorfulConsole"):
+    def __init__(self, root: "Path", console: "ColorfulConsole", *, embedded=False):
+        self.embedded = embedded
         self.root = root
         self.file = "settings.json"
         self.path = root.joinpath(self.file)  # 配置文件
@@ -151,10 +154,8 @@ class Settings:
 
     def __create(self) -> dict:
         """创建默认配置文件"""
-        self.path.touch(mode=0o600, exist_ok=True)
-        self.path.chmod(0o600)
-        with self.path.open("w", encoding=self.encode) as f:
-            dump(self.default, f, indent=4, ensure_ascii=False)
+        data = deepcopy(self.default)
+        self.update(data)
         self.console.info(
             _(
                 "创建默认配置文件 settings.json 成功！\n"
@@ -162,31 +163,36 @@ class Settings:
                 "建议根据实际使用需求修改配置文件 settings.json！\n"
             ),
         )
-        return self.default
+        return data
 
     def read(self) -> dict:
         """读取配置文件，如果没有配置文件，则生成配置文件"""
-        self.compatible()
+        if not self.embedded:
+            self.compatible()
         try:
             if self.path.exists():
                 with self.path.open("r", encoding=self.encode) as f:
                     return self.__check(load(f))
             return self.__create()  # 生成的默认配置文件必须设置 cookie 才可以正常运行
-        except JSONDecodeError:
+        except (JSONDecodeError, UnicodeError):
+            if self.embedded:
+                raise RuntimeError("Invalid embedded downloader settings") from None
             self.console.error(
                 _("配置文件 settings.json 格式错误，请检查 JSON 格式！"),
             )
-            return self.default  # 读取配置文件发生错误时返回空配置
+            return deepcopy(self.default)  # 读取配置文件发生错误时返回空配置
 
     def __check(self, data: dict) -> dict:
-        data = self.__compatible_with_old_settings(data)
-        update = False
+        if self.embedded and not isinstance(data, dict):
+            raise RuntimeError("Invalid embedded downloader settings")
+        update = self.embedded and any(data.get(key) != "" for key in self.SECRET_KEYS)
+        data = self.__compatible_with_old_settings(self.without_secrets(data))
         for key in ["browser_info", "browser_info_tiktok"]:
             if "User-Agent" in data.get(key, {}):
                 del data[key]
         for i, j in self.default.items():
             if i not in data:
-                data[i] = j
+                data[i] = deepcopy(j)
                 update = True
                 self.console.info(
                     _("配置文件 settings.json 缺少参数 {i}，已自动添加该参数！").format(
@@ -203,7 +209,7 @@ class Settings:
         self.path.chmod(0o600)
         with self.path.open("w", encoding=self.encode) as f:
             dump(
-                settings if isinstance(settings, dict) else vars(settings),
+                self.without_secrets(settings if isinstance(settings, dict) else vars(settings)),
                 f,
                 indent=4,
                 ensure_ascii=False,
@@ -211,6 +217,9 @@ class Settings:
         self.console.info(
             _("保存配置成功！"),
         )
+
+    def without_secrets(self, data):
+        return data | dict.fromkeys(self.SECRET_KEYS, "") if self.embedded else data
 
     def __compatible_with_old_settings(
         self,

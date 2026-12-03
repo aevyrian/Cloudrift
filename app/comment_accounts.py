@@ -30,6 +30,9 @@ def cookie_fingerprint(cookie, salt):
 
 
 class CommentAccounts:
+    _BINDING_TTL = 600
+    _MAX_BINDINGS = 128
+
     def __init__(self, store):
         self.store = store
         self.bindings = {}
@@ -50,10 +53,11 @@ class CommentAccounts:
         from .store import stamp
         return stamp()
 
-    @staticmethod
-    def _get(db, key, default=None):
-        row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
-        return json.loads(row[0]) if row else default
+    def _get(self, db, key, default=None):
+        if hasattr(self.store, '_decode_setting'):
+            return self.store._settings(db, key).get(key, default)
+        # Compatibility with the pre-encryption Store during an explicit downgrade.
+        return self.store.setting(key, default)
 
     @staticmethod
     def _set(db, key, value):
@@ -77,7 +81,16 @@ class CommentAccounts:
             self._set(db, 'comment_accounts_reason', reason)
             db.execute("UPDATE comment_jobs SET operation='interrupted',reason='下载账号已变更或不可用，已保存内容保留',updated_at=? WHERE operation IN ('queued','running','browser')", (self._stamp(),))
 
+    def _expire_bindings(self):
+        now = time.time()
+        for nonce, item in list(self.bindings.items()):
+            if item['expires_at'] <= now:
+                del self.bindings[nonce]
+        return now
+
     def status(self):
+        with self.lock:
+            self._expire_bindings()
         with self.store.connect() as db:
             primary = self._get(db, 'comment_account_primary', '')
             secondary = self._get(db, 'comment_account_secondary', '')
@@ -86,43 +99,65 @@ class CommentAccounts:
                     'primary': {'bound': bool(primary), 'source': 'download', 'reason': '' if primary else '下载账号身份不可用，请更新下载 Cookie'},
                     'secondary': {'bound': bool(secondary)}, 'can_bind_secondary': bool(primary)}
 
-    def bind_start(self, role):
-        if role not in ('primary', 'secondary'):
-            raise AccountError(422, '账号角色无效')
-        if role == 'primary':
-            raise AccountError(409, '大号使用下载账号，请更新下载 Cookie')
-        if role == 'secondary' and not self.status()['primary']['bound']:
-            raise AccountError(409, '请先绑定大号')
-        nonce = secrets.token_urlsafe(32)
-        self.bindings[nonce] = {'role': role, 'expires_at': time.time() + 600, 'status': 'waiting'}
-        return {'nonce': nonce, 'role': role, 'expires_at': self.bindings[nonce]['expires_at']}
+    def bind_start(self, role, *, principal=None):
+        with self.lock:
+            self._expire_bindings()
+            if role not in ('primary', 'secondary'):
+                raise AccountError(422, '账号角色无效')
+            if role == 'primary':
+                raise AccountError(409, '大号使用下载账号，请更新下载 Cookie')
+            if not self.status()['primary']['bound']:
+                raise AccountError(409, '请先绑定大号')
+            expires_at = self._expire_bindings() + self._BINDING_TTL
+            if len(self.bindings) >= self._MAX_BINDINGS:
+                raise AccountError(429, '待处理绑定请求已满，请稍后再试')
+            nonce = secrets.token_urlsafe(32)
+            self.bindings[nonce] = {'role': role, 'expires_at': expires_at, 'status': 'waiting',
+                                    'epoch': principal.admin_epoch if principal else None, 'sender_token_id': None}
+            return {'nonce': nonce, 'role': role, 'expires_at': expires_at}
 
-    def bind_view(self, nonce):
+    def _binding(self, nonce, principal):
         item = self.bindings.get(nonce)
-        if not item or time.time() >= item['expires_at']:
+        if not item:
             raise AccountError(404, '绑定请求已过期')
-        return {'status': item['status'], 'role': item['role'], 'identity_salt': self.status()['identity_salt'], 'expires_at': item['expires_at']}
+        if principal is not None and (item.get('epoch') != principal.admin_epoch
+                or not self.store.principal_active(principal)
+                or (not principal.is_admin and item.get('sender_token_id') not in (None, principal.token_id))):
+            raise AccountError(403, '绑定交接授权无效')
+        return item
+
+    def bind_view(self, nonce, *, principal=None):
+        with self.lock:
+            self._expire_bindings()
+            item = self._binding(nonce, principal)
+            with self.store.connect() as db:
+                salt = self._get(db, 'comment_identity_salt')
+            return {'status': item['status'], 'role': item['role'], 'identity_salt': salt, 'expires_at': item['expires_at']}
 
     @staticmethod
     def valid_fingerprint(value):
         return isinstance(value, str) and re.fullmatch(r'[a-f0-9]{64}', value) is not None
 
-    def bind(self, nonce, fingerprint):
+    def bind(self, nonce, fingerprint, *, principal=None):
         with self.lock:
-            return self._bind(nonce, fingerprint)
+            self._expire_bindings()
+            return self._bind(nonce, fingerprint, principal)
 
-    def _bind(self, nonce, fingerprint):
+    def _bind(self, nonce, fingerprint, principal):
         if not self.valid_fingerprint(fingerprint):
             raise AccountError(422, '账号身份无效')
-        self.bind_view(nonce)
-        item = self.bindings[nonce]
+        item = self._binding(nonce, principal)
         if item['role'] == 'primary':
             raise AccountError(409, '大号使用下载账号，请更新下载 Cookie')
         if item['status'] != 'waiting':
             raise AccountError(409, '绑定请求已处理')
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if principal is not None and not self.store.principal_active(principal, db=db):
+                raise AccountError(403, '绑定交接授权无效')
             self._bind_secondary(db, fingerprint)
+        if principal is not None:
+            item['sender_token_id'] = principal.token_id
         item['status'] = 'bound'
         return {'status': 'bound', 'role': item['role']}
 
@@ -139,14 +174,16 @@ class CommentAccounts:
         self._set(db, 'comment_accounts_reason', '账号绑定已变更，请手动解除评论暂停')
 
     def bind_cookie(self, cookie):
-        if not isinstance(cookie, str) or not cookie.strip() or len(cookie) > 30000 or any(ord(c) < 32 or ord(c) == 127 for c in cookie):
-            raise AccountError(422, '小号 Cookie 无效，请检查后重试')
-        with self.lock, self.store.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            fingerprint = cookie_fingerprint(cookie, self._get(db, 'comment_identity_salt'))
-            if not fingerprint:
-                raise AccountError(422, '小号 Cookie 缺少有效账号身份，请重新获取')
-            self._bind_secondary(db, fingerprint)
+        with self.lock:
+            self._expire_bindings()
+            if not isinstance(cookie, str) or not cookie.strip() or len(cookie) > 30000 or any(ord(c) < 32 or ord(c) == 127 for c in cookie):
+                raise AccountError(422, '小号 Cookie 无效，请检查后重试')
+            with self.store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                fingerprint = cookie_fingerprint(cookie, self._get(db, 'comment_identity_salt'))
+                if not fingerprint:
+                    raise AccountError(422, '小号 Cookie 缺少有效账号身份，请重新获取')
+                self._bind_secondary(db, fingerprint)
         return self.status()
 
     def pause(self, reason='评论已暂停'):
@@ -157,11 +194,21 @@ class CommentAccounts:
             db.execute("UPDATE comment_jobs SET operation='interrupted',reason='评论已暂停，已保存内容保留',updated_at=? WHERE operation IN ('queued','running','browser')", (self._stamp(),))
         return self.status()
 
-    def blocked(self, fingerprint):
+    def blocked(self, fingerprint, *, principal=None, handoff=None, client=None, primary_approved=False):
         if not self.valid_fingerprint(fingerprint):
             raise AccountError(422, '账号身份无效')
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if principal is not None:
+                if not self.store.principal_active(principal, db=db):
+                    raise AccountError(403, '风控上报授权已失效')
+                secondary = self._get(db, 'comment_account_secondary', '')
+                primary = self._get(db, 'comment_account_primary', '')
+                if not principal.is_admin and fingerprint != secondary and not (fingerprint == primary and
+                        (primary_approved and db.execute(
+                            "SELECT 1 FROM comment_jobs WHERE token=? AND client_id=? AND account_fingerprint=? "
+                            "AND account_role='primary' AND operation='browser'", (handoff, client, fingerprint)).fetchone())):
+                    raise AccountError(403, '只能上报当前绑定小号或已授权接管的大号')
             self._set(db, 'comment_accounts_paused', True)
             self._set(db, 'comment_accounts_reason', '评论访问受限或状态不明，请处理后手动解除暂停')
             db.execute("UPDATE comment_jobs SET operation='interrupted',reason='评论访问受限，已保存内容保留',updated_at=? WHERE operation IN ('queued','running','browser')", (self._stamp(),))
@@ -191,14 +238,22 @@ class CommentAccounts:
             raise AccountError(409, '当前账号与绑定身份不一致')
         return bound
 
+    @staticmethod
+    def _request_window(db, fingerprint, now):
+        count, first = db.execute("""SELECT COUNT(*),MIN(requested_at) FROM comment_account_requests
+                                     WHERE fingerprint=? AND requested_at>?""", (fingerprint, now - 86400)).fetchone()
+        rate = db.execute('SELECT next_at,count FROM comment_account_rate WHERE fingerprint=?', (fingerprint,)).fetchone()
+        return max(rate['next_at'] if rate else 0, first + 86400 if count >= 200 else 0), rate
+
+    def request_ready(self, db, fingerprint, now):
+        return now >= self._request_window(db, fingerprint, now)[0]
+
     def reserve(self, db, fingerprint):
         now = time.time()
-        db.execute('DELETE FROM comment_account_requests WHERE fingerprint=? AND requested_at<=?', (fingerprint, now - 86400))
-        count, first = db.execute('SELECT COUNT(*),MIN(requested_at) FROM comment_account_requests WHERE fingerprint=?', (fingerprint,)).fetchone()
-        rate = db.execute('SELECT next_at,count FROM comment_account_rate WHERE fingerprint=?', (fingerprint,)).fetchone()
-        ready_at = max(rate['next_at'] if rate else 0, (first + 86400) if count >= 200 else 0)
+        ready_at, rate = self._request_window(db, fingerprint, now)
         if now < ready_at:
             return {'ready': False, 'retry_after': max(1, int(ready_at - now + 0.999))}
+        db.execute('DELETE FROM comment_account_requests WHERE fingerprint=? AND requested_at<=?', (fingerprint, now - 86400))
         sequence = (rate['count'] if rate else 0) + 1
         delay = 3 + (8 + secrets.randbelow(8) if sequence % 15 == 0 else 0)
         db.execute('INSERT INTO comment_account_requests VALUES (?,?)', (fingerprint, now))

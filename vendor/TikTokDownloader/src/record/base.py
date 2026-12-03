@@ -28,7 +28,9 @@ class BaseLogger:
         root="",
         folder="",
         name="",
+        *, log_sanitizer=None,
     ):
+        self.log_sanitizer = log_sanitizer
         self.log = None  # 记录器主体
         self.console = console
         self._root, self._folder, self._name = self.init_check(
@@ -79,21 +81,27 @@ class BaseLogger:
     def run(self, *args, **kwargs):
         pass
 
+    def close(self):
+        pass
+
+    def _safe(self, text):
+        return self.log_sanitizer(str(text)) if self.log_sanitizer is not None else text
+
     def info(self, text: str, output=True, **kwargs):
         if output:
-            self.console.print(text, style=INFO, **kwargs)
+            self.console.print(self._safe(text), style=INFO, **kwargs)
 
     def warning(self, text: str, output=True, **kwargs):
         if output:
-            self.console.print(text, style=WARNING, **kwargs)
+            self.console.print(self._safe(text), style=WARNING, **kwargs)
 
     def error(self, text: str, output=True, **kwargs):
         if output:
-            self.console.print(text, style=ERROR, **kwargs)
+            self.console.print(self._safe(text), style=ERROR, **kwargs)
 
     def debug(self, text: str, **kwargs):
         if self.DEBUG:
-            self.console.print(text, style=DEBUG, **kwargs)
+            self.console.print(self._safe(text), style=DEBUG, **kwargs)
 
     def print(self, text: str, style=GENERAL, **kwargs) -> None:
-        self.console.print(text, style=style, **kwargs)
+        self.console.print(self._safe(text), style=style, **kwargs)

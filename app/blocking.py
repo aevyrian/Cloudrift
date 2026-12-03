@@ -2,12 +2,13 @@
 import asyncio
 
 
-async def run_blocking(function, /, *args, **kwargs):
-    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+async def finish_work(awaitable):
+    """Preserve the whole operation, including lock acquisition, through caller cancellation."""
+    task = asyncio.ensure_future(awaitable)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        # Cancelling the waiter cannot stop a thread still writing or holding a lock.
+        # Keep the owner until its write or recovery has actually finished.
         while not task.done():
             try:
                 await asyncio.shield(task)
@@ -18,3 +19,7 @@ async def run_blocking(function, /, *args, **kwargs):
         if not task.cancelled():
             task.exception()
         raise
+
+
+async def run_blocking(function, /, *args, **kwargs):
+    return await finish_work(asyncio.to_thread(function, *args, **kwargs))

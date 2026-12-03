@@ -23,8 +23,8 @@ class CookieSyncApiTests(unittest.TestCase):
     def test_authenticated_request_and_redacted_status(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            app = make_app(root / "data", root / "media", token="test-admin-key", core=FakeCore())
-            headers = {"Authorization": "Bearer test-admin-key"}
+            app = make_app(root / "data", root / "media", token="test-admin-key_V9!7", core=FakeCore())
+            headers = {"Authorization": "Bearer test-admin-key_V9!7"}
             with TestClient(app) as client:
                 self.assertEqual(client.post("/api/cookie-sync").status_code, 401)
                 response = client.post("/api/cookie-sync", headers=headers)
@@ -37,7 +37,7 @@ class CookieSyncApiTests(unittest.TestCase):
                 self.assertEqual(client.get(path).status_code, 401)
                 status = client.get(path, headers=headers)
                 self.assertEqual(status.status_code, 200)
-                self.assertNotIn("test-admin-key", status.text)
+                self.assertNotIn("test-admin-key_V9!7", status.text)
                 self.assertNotIn("cookie", status.json())
                 denied = client.post(path, headers=headers, json={"error": "permission_denied"})
                 self.assertEqual(denied.status_code, 202)
@@ -48,8 +48,8 @@ class CookieSyncApiTests(unittest.TestCase):
     def test_candidate_validation_and_token_rotation_do_not_echo_credentials(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            app = make_app(root / "data", root / "media", token="test-admin-key", core=FakeCore())
-            headers = {"Authorization": "Bearer test-admin-key"}
+            app = make_app(root / "data", root / "media", token="test-admin-key_V9!7", core=FakeCore())
+            headers = {"Authorization": "Bearer test-admin-key_V9!7"}
             candidate = "sessionid=secret-candidate-for-test"
             with TestClient(app) as client:
                 job = client.post("/api/cookie-sync", headers=headers).json()
@@ -64,9 +64,9 @@ class CookieSyncApiTests(unittest.TestCase):
                     self.assertEqual(accepted.status_code, 202)
                     self.assertNotIn(candidate, accepted.text)
                     self.assertEqual(submit.call_args.kwargs["cookie"], candidate)
-                app.state.store.set_setting("access_token", "new-test-admin-key")
+                app.state.store.security_store.rotate_admin_key(1, "new-test-admin-_V9!7")
                 self.assertEqual(client.get(path, headers=headers).status_code, 401)
-                self.assertEqual(client.get(path, headers={"Authorization": "Bearer new-test-admin-key"}).status_code, 404)
+                self.assertEqual(client.get(path, headers={"Authorization": "Bearer new-test-admin-_V9!7"}).status_code, 404)
 
 
 if __name__ == "__main__":

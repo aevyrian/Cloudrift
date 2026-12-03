@@ -14,7 +14,7 @@ async function until(fn,message){for(let i=0;i<400;i++){if(fn())return;await wai
 function browser(url,cookies=goodCookies(),options={}){
   const page=new URL(url), requests=[], elements=[], sent=[], intervals=new Map(),timeouts=new Set();
   let currentCookies=cookies, cookieCalls=0,cookieError=options.cookieError||'', nextTimer=0, onClaim=null, permitAllowed=true,captchaShown=Boolean(options.captcha),serverCanceled=false;
-  const storage=options.storage||{library_server:'http://nas.example:8090',library_token:'test-admin-secret'};
+  const storage=options.storage||{library_server:'http://nas.example:8090',library_sender_token:'test-admin-secret'};
   function node(tag){
     const listeners={},attributes={};
     const el={tag,style:{},dataset:{},classList:{toggle(){},add(){},remove(){}},children:[],hidden:false,open:false,textContent:'',value:'',disabled:false,offsetHeight:300,

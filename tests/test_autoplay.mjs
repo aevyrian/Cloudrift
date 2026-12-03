@@ -38,13 +38,13 @@ function browser(){
   const feed=new Node();feed.clientHeight=100;feed.scrollTop=0;
   const author=new Node('select');author.value='';author.options=[];author.selectedOptions=[];
   const nodes={feed,'search-query':{value:''},'search-author':author,'library-label':{},'back-recommendations':{},'shuffle-library':{},'clear-search':{}};
-  const state={view:'library',favoriteKind:'works',items:[],generation:0,hasMore:false,loadingLibrary:false,nextOffset:0,ceiling:null,seed:1,token:'test',muted:false};
+  const state={view:'library',favoriteKind:'works',items:[],generation:0,hasMore:false,loadingLibrary:false,token:'test',muted:false};
   const document={hidden:false,fullscreenElement:null,addEventListener:(event,fn)=>{listeners[event]=fn},exitFullscreen:async()=>{document.fullscreenElement=null;feed.clientHeight=100;listeners.fullscreenchange?.()}};
   feed.requestFullscreen=async()=>{document.fullscreenElement=feed;feed.clientHeight=200;listeners.fullscreenchange?.()};feed.focus=()=>{};
   const context=vm.createContext({state,document,$:id=>nodes[id],element:(...args)=>new Node(...args),
     action:(label,operation)=>{const el=new Node('button','',label);el.addEventListener('click',async()=>{try{await operation()}catch(error){notices.push(error.message)}});return el},
     ...helpers,mediaURL:path=>path,formatDate:()=>'',empty(){},notice:text=>notices.push(text),
-    api:()=>pending,URLSearchParams,Option:function(label,value){return {textContent:label,value}},
+    api:()=>pending,URLSearchParams,AbortController,Option:function(label,value){return {textContent:label,value}},
     crypto:{getRandomValues:array=>array},performance:{now:()=>0},
     IntersectionObserver:class{observe(){}unobserve(){}disconnect(){}},
     setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:fn=>{frames.push(fn);return frames.length}});
@@ -52,8 +52,9 @@ function browser(){
     '\nglobalThis.test={renderWork,syncPlayback,loadLibrary,setActive(value){activeCard=value},setFullscreen(value){fullscreenCard=value}};',context);
   function append(item){const card=context.test.renderWork(item,feed.children.length);feed.append(card);state.items.push(item);return card}
   function ready(card){const video=card.querySelector('video');video.playbackReady=true;video.playbackActive=true;video.paused=false;context.test.setActive(card);return video}
+  async function startPaged(){pending=Promise.resolve({items:[work('one')],next_cursor:'next',page_state:'more'});await context.test.loadLibrary(true);return ready(feed.children[0]);}
   function flush(){while(frames.length)frames.shift()()}
-  return {state,feed,document,append,ready,flush,notices,requested,test:context.test,setPending(value){pending=value}};
+  return {state,feed,document,append,ready,startPaged,flush,notices,requested,test:context.test,setPending(value){pending=value}};
 }
 
 {
@@ -84,25 +85,25 @@ for(const reason of ['background','paused','different card','scrolling','differe
   assert.equal(b.requested.length,0,`${reason} 时旧视频结束不得切换`);
 }
 {
-  const b=browser(),first=b.append(work('one')),video=b.ready(first);b.state.hasMore=true;
+  const b=browser(),video=await b.startPaged();
   let resolve;b.setPending(new Promise(r=>resolve=r));
   video.ended=true;video.dispatch('ended');await tick();
   b.state.view='tasks';b.state.generation++;
-  resolve({items:[work('two')],total:2,next_offset:2,ceiling:null,has_more:false});await tick();b.flush();await tick();
+  resolve({items:[work('two')],next_cursor:null,page_state:'end'});await tick();b.flush();await tick();
   assert.equal(b.requested.length,0,'自动加载下一页后切走，不得跳回旧作品');
 }
 {
-  const b=browser(),first=b.append(work('one')),video=b.ready(first);b.state.hasMore=true;
+  const b=browser(),video=await b.startPaged();
   let resolve;b.setPending(new Promise(r=>resolve=r));const loading=b.test.loadLibrary();
   video.ended=true;video.dispatch('ended');await tick();assert.equal(b.requested.length,0,'等待正在加载的下一页');
-  resolve({items:[work('two')],total:2,next_offset:2,ceiling:null,has_more:false});await loading;b.flush();await tick();
+  resolve({items:[work('two')],next_cursor:null,page_state:'end'});await loading;b.flush();await tick();
   assert.equal(b.requested.at(-1),'two','下一页加载完成后继续播放');
 }
 {
-  const b=browser(),first=b.append(work('one')),video=b.ready(first);b.state.hasMore=true;
+  const b=browser(),video=await b.startPaged();
   let resolve;b.setPending(new Promise(r=>resolve=r));const loading=b.test.loadLibrary();
   video.ended=true;video.dispatch('ended');b.state.view='tasks';b.state.generation++;
-  resolve({items:[work('two')],total:2,next_offset:2,ceiling:null,has_more:false});await loading;b.flush();await tick();
+  resolve({items:[work('two')],next_cursor:null,page_state:'end'});await loading;b.flush();await tick();
   assert.equal(b.requested.length,0,'异步加载期间离开作品库不能跳回旧作品');
 }
 {

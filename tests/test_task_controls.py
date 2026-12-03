@@ -94,7 +94,7 @@ class TaskControlTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(store.task(task['id'])['status'],'cancelled')
             self.assertEqual((root/'media'/'partial.part').read_bytes(),b'partial')
             core.download=FakeCore(root/'media').download
-            next_task=store.create_task('7431234567890123457','detail',accept_quality=True)
+            next_task=store.create_task('7000000000000000008','detail',accept_quality=True)
             await service.process_one();self.assertEqual(store.task(next_task['id'])['status'],'completed')
 
     async def test_one_failed_work_does_not_abort_rest_of_author(self):
@@ -102,7 +102,7 @@ class TaskControlTests(unittest.IsolatedAsyncioTestCase):
             root=Path(tmp);store=Store(root/'data');core=FakeCore(root/'media');service=JobService(store,core,root/'media')
             old_parse,old_download=core.parse,core.download
             async def many(link,kind):
-                item=(await old_parse(link,kind))[0];return [item,{**item,'id':'7431234567890123457'}]
+                item=(await old_parse(link,kind))[0];return [item,{**item,'id':'7000000000000000008'}]
             async def partial(item):
                 if item['id']==WORK_ID:raise RuntimeError('媒体服务器返回 HTTP 403')
                 return await old_download(item)
@@ -116,11 +116,11 @@ class TaskControlTests(unittest.IsolatedAsyncioTestCase):
 class ControlApiTests(unittest.TestCase):
     def test_retry_expected_successor_auth_validation_and_completion_race(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);app=make_app(root/'data',root/'media',token='test-token',core=FakeCore(root/'media'));store=app.state.store
+            root=Path(tmp);app=make_app(root/'data',root/'media',token='test-token_V9!7',core=FakeCore(root/'media'));store=app.state.store
             store.set_setting('queue_paused',True)
             old=store.create_task(WORK_ID,'detail');store.update_task(old['id'],status='failed',message='old',completed=1)
             current=store.create_task(WORK_ID,'detail');store.update_task(current['id'],status='completed')
-            headers={'Authorization':'Bearer test-token'}
+            headers={'Authorization':'Bearer test-token_V9!7'}
             url=f"/api/tasks/{old['id']}/retry?existing_task_id={current['id']}"
             with TestClient(app) as client:
                 self.assertEqual(client.post(url).status_code,401)
@@ -135,8 +135,8 @@ class ControlApiTests(unittest.TestCase):
 
     def test_bulk_delete_cancel_retry_auth_and_favorites_are_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);app=make_app(root/'data',root/'media',token='test-token',core=FakeCore(root/'media'));store=app.state.store
-            headers={'Authorization':'Bearer test-token'}
+            root=Path(tmp);app=make_app(root/'data',root/'media',token='test-token_V9!7',core=FakeCore(root/'media'));store=app.state.store
+            headers={'Authorization':'Bearer test-token_V9!7'}
             root.joinpath('media').mkdir(exist_ok=True);original=root/'media'/'keep.mp4';original.write_bytes(b'keep')
             store.set_setting('queue_paused',True)
             with TestClient(app) as client:

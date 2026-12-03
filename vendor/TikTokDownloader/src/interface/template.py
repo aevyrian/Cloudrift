@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 from time import time
 from typing import TYPE_CHECKING, Callable, Coroutine, Type, Union
 
@@ -79,6 +80,14 @@ class API:
         *args,
         **kwargs,
     ):
+        self.egress_gateway = getattr(params, "egress_gateway", None)
+        self.egress_purposes = getattr(params, "egress_purposes", None)
+        self.egress_denied = getattr(params, "egress_denied", ())
+        self.egress_network_errors = getattr(params, "egress_network_errors", ())
+        self.configured_proxy = getattr(params, "proxy", None)
+        self.secret_registry = getattr(params, "secret_registry", None)
+        if self.egress_gateway is not None:
+            self.params = params.douyin_api_params.copy()
         self.headers = params.headers.copy()
         self.log = params.logger
         self.douyin_params: "DouYinParams" = params.douyin_params
@@ -100,6 +109,8 @@ class API:
 
     def set_temp_cookie(self, cookie: str = ""):
         if cookie:
+            if self.secret_registry is not None:
+                self.secret_registry.update(cookies=[cookie])
             self.headers["Cookie"] = cookie
             uifid = next(
                 (
@@ -259,7 +270,7 @@ class API:
                 self.finished = not data_dict[has_more]
         except KeyError:
             self.log.error(
-                _("数据解析失败，请告知作者处理: {data}").format(data=data_dict)
+                _("数据解析失败，请告知作者处理")
             )
             self.finished = True
 
@@ -330,13 +341,9 @@ class API:
         finished=False,
         **kwargs,
     ):
-        self.__record_request_messages(
-            url,
-            params,
-            None,
-            headers,
-            **kwargs,
-        )
+        if self.egress_gateway is not None:
+            return await self.__guarded_request("GET", url, params, headers, **kwargs)
+        self.__record_request_messages("GET", url)
         response = await self.client.get(
             f"{url}?{params}",
             headers=headers,
@@ -354,13 +361,9 @@ class API:
         finished=False,
         **kwargs,
     ):
-        self.__record_request_messages(
-            url,
-            params,
-            None,
-            headers,
-            **kwargs,
-        )
+        if self.egress_gateway is not None:
+            return await self.__guarded_request("GET", url, params, headers, **kwargs)
+        self.__record_request_messages("GET", url)
         response = get(
             f"{url}?{params}",
             headers=headers,
@@ -378,13 +381,9 @@ class API:
     async def request_data_post(
         self, url: str, params: str, data: dict, headers: dict, finished=False, **kwargs
     ):
-        self.__record_request_messages(
-            url,
-            params,
-            data,
-            headers,
-            **kwargs,
-        )
+        if self.egress_gateway is not None:
+            return await self.__guarded_request("POST", url, params, headers, data, **kwargs)
+        self.__record_request_messages("POST", url)
         response = await self.client.post(
             f"{url}?{params}",
             data=data,
@@ -398,13 +397,9 @@ class API:
     async def request_data_post_proxy(
         self, url: str, params: str, data: dict, headers: dict, finished=False, **kwargs
     ):
-        self.__record_request_messages(
-            url,
-            params,
-            data,
-            headers,
-            **kwargs,
-        )
+        if self.egress_gateway is not None:
+            return await self.__guarded_request("POST", url, params, headers, data, **kwargs)
+        self.__record_request_messages("POST", url)
         response = post(
             f"{url}?{params}",
             data=data,
@@ -418,12 +413,27 @@ class API:
         )
         return await self.__return_response(response)
 
+    async def __guarded_request(self, method, url, params, headers, data=None, **kwargs):
+        if self.proxy and self.proxy != self.configured_proxy:
+            if self.egress_denied:
+                raise self.egress_denied("proxy_invalid")
+            raise DownloaderError("Per-request proxies are not allowed in embedded mode")
+        self.__record_request_messages(method, url)
+        try:
+            response = await self.egress_gateway.request(
+                self.egress_purposes.METADATA, method, url, params=params, data=data,
+                headers=headers, allow_cookies=True, max_redirects=0, timeout=self.timeout,
+                json=kwargs.get("json"),
+            )
+            return await self.__return_response(response)
+        except self.egress_denied:
+            raise
+        except self.egress_network_errors as exc:
+            self.log.warning(f"Metadata {method} failed ({type(exc).__name__})")
+            return None
+
     async def __return_response(self, response):
-        self.log.info(f"Response URL: {response.url}", False)
-        self.log.info(f"Response Code: {response.status_code}", False)
-        self.log.info(f"Response Headers: {dict(response.headers)}", False)
-        # 记录请求体数据会导致日志文件体积过大，仅在必要时记录
-        # self.log.info(f"Response Content: {response.content}", False)
+        self.log.info(f"Metadata HTTP {response.status_code}", False)
         checking_download = metadata_delay.get() is not None
         if checking_download and response.status_code == 429:
             raise RequestBlocked("作品信息请求触发限流（HTTP 429）")
@@ -439,21 +449,12 @@ class API:
                 raise RequestBlocked("作品信息接口要求验证或限制了请求")
         return data
 
-    def __record_request_messages(
-        self,
-        url: str,
-        params: str | None,
-        data: dict | None,
-        headers: dict,
-        **kwargs,
-    ):
-        self.log.info(f"URL: {url}", False)
-        self.log.info(f"Params: {params}", False)
-        self.log.info(f"Data: {data}", False)
-        # 请求头脱敏处理，不记录 Cookie
-        desensitize = {k: v for k, v in headers.items() if k != "Cookie"}
-        self.log.info(f"Headers: {desensitize}", False)
-        self.log.info(f"Other: {kwargs}", False)
+    def __record_request_messages(self, method, url):
+        try:
+            host = urlsplit(url).hostname or "-"
+        except (ValueError, TypeError):
+            host = "-"
+        self.log.info(f"Metadata {method} host={host}", False)
 
     def deal_url_params(
         self,
@@ -572,6 +573,8 @@ class APITikTok(API):
         **kwargs,
     ):
         super().__init__(params, cookie, proxy, *args, **kwargs)
+        if self.egress_gateway is not None:
+            self.params = params.tiktok_api_params.copy()
         self.tiktok_params: "TikTokParams" = params.tiktok_params
         self.headers = params.headers_tiktok.copy()
         self.cookie = cookie

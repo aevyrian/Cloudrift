@@ -1,3 +1,10 @@
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm@sha256:57d96f71de145a98e7ceca18ee4ade77bba4103a33a72dfaea026b23625c6bf0 AS vaapi
 COPY tools/build_vaapi.sh /tmp/build_vaapi.sh
 COPY tools/vaapi/ /tmp/vaapi-cache/
@@ -20,9 +27,32 @@ LABEL org.opencontainers.image.title="Cloudrift" \
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/python \
     APP_DATA=/data APP_MEDIA=/media APP_CORE=/app/vendor/TikTokDownloader
 COPY requirements.txt ./
-COPY tools/prepare_ffmpeg.py /tmp/prepare_ffmpeg.py
-COPY tools/ffmpeg/ /tmp/ffmpeg/
-RUN python /tmp/prepare_ffmpeg.py /usr/local/bin /tmp/ffmpeg/ffmpeg.tar.xz && rm -rf /tmp/ffmpeg /tmp/prepare_ffmpeg.py
+COPY tools/debian_ffmpeg.py /tmp/debian_ffmpeg.py
+COPY tools/ffmpeg/debian-lock.json /tmp/cloudrift-ffmpeg/debian-lock.json
+RUN set -eu; \
+    export LC_ALL=C; \
+    work=/tmp/cloudrift-ffmpeg; \
+    lock="$work/debian-lock.json"; \
+    test "$(dpkg --print-architecture)" = amd64; \
+    python /tmp/debian_ffmpeg.py --lock "$lock" fetch-runtime "$work"; \
+    python /tmp/debian_ffmpeg.py --lock "$lock" apt-sources "$work/sources.list"; \
+    mkdir -p "$work/lists/partial"; \
+    install_deps() { apt-get -o "Dir::Etc::sourcelist=$work/sources.list" \
+        -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$work/lists" -o Acquire::Retries=3 "$@"; }; \
+    install_deps update; \
+    install_deps install -y --no-install-recommends "$work"/*.deb; \
+    ffmpeg -hide_banner -encoders > "$work/encoders"; \
+    for codec in libx264 aac h264_vaapi h264_qsv; do \
+        grep -Eq "[[:space:]]${codec}([[:space:]]|$)" "$work/encoders"; \
+    done; \
+    ffmpeg -nostdin -v error -f lavfi -i color=size=64x64:rate=5 -f lavfi -i sine=frequency=1000 \
+        -t 1 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +frag_keyframe+empty_moov "$work/smoke.mp4"; \
+    ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$work/smoke.mp4" > "$work/codecs"; \
+    grep -Fx h264 "$work/codecs"; grep -Fx aac "$work/codecs"; \
+    mkdir -p /usr/share/doc/cloudrift-ffmpeg; \
+    cp "$lock" /usr/share/doc/cloudrift-ffmpeg/debian-lock.json; \
+    dpkg-query -W > /usr/share/doc/cloudrift-ffmpeg/runtime-packages.txt; \
+    rm -rf "$work" /tmp/debian_ffmpeg.py
 COPY vendor/TikTokDownloader/requirements.txt vendor/TikTokDownloader/requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=bind,source=tools/wheels,target=/wheels \
@@ -33,10 +63,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       pip install --only-binary=:all: --timeout=120 --retries=5 --target=/opt/python -r requirements.txt; \
     fi
 COPY app ./app
+COPY --from=frontend /frontend/dist ./frontend/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
+COPY licenses/ ./licenses/
 COPY vendor/TikTokDownloader ./vendor/TikTokDownloader
 COPY userscripts ./userscripts
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/livez', timeout=5)"]
 CMD ["python", "-m", "app"]

@@ -1,0 +1,8 @@
+{
+  "binary_filename": "ffmpeg-n9.0.2-33-g4cf298e66a-linux64-gpl-9.0.tar.xz",
+  "binary_sha256": "1cb0a72cf393a1fdb661cbbbd0cfe89dc8b197bb21e21473bbde505bb4f2a2a7",
+  "binary_url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-22-13-06/ffmpeg-n9.0.2-33-g4cf298e66a-linux64-gpl-9.0.tar.xz",
+  "source_verification_status": "pending_verified_source_bundle",
+  "source_bundle": null,
+  "source_sha256": null
+}

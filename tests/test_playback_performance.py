@@ -28,7 +28,11 @@ class PlaybackPerformanceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ready_cache_does_not_wait_for_another_probe(self):
         slow, cached = self.source('slow'), self.source('cached')
-        self.cache.target(cached).write_bytes(b'cached')
+        output = self.cache.target(cached)
+        part = output.with_suffix('.part.mp4')
+        self.cache._reserve_part(part, [])
+        part.write_bytes(b'cached')
+        self.cache.publish(part, output)
         entered, release = asyncio.Event(), asyncio.Event()
         async def probe(path):
             entered.set()
@@ -43,6 +47,58 @@ class PlaybackPerformanceTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 release.set()
                 await first
+
+    async def test_prepare_reuses_output_published_during_partial_file_check(self):
+        await self.assert_reuses_concurrently_published_output('streaming')
+
+    async def test_prepare_reuses_output_published_during_ready_check(self):
+        await self.assert_reuses_concurrently_published_output('_touch_ready')
+
+    async def assert_reuses_concurrently_published_output(self, check_method):
+        source = self.source('publish-race')
+        encoding, publish = asyncio.Event(), asyncio.Event()
+        checking, checked = threading.Event(), threading.Event()
+        check = getattr(self.cache, check_method)
+        encodes = []
+        checks = 0
+
+        async def encode(path, temporary, _record):
+            encodes.append(path)
+            encoding.set()
+            await publish.wait()
+            temporary.write_bytes(b'complete')
+
+        def check_while_publishing(path):
+            nonlocal checks
+            checks += 1
+            if check_method == '_touch_ready':
+                previous_result = check(path)
+                if checks == 1:  # Pause the final ready check under the scheduling lock.
+                    return previous_result
+            checking.set()
+            if not checked.wait(3):
+                raise AssertionError('test did not release the file check')
+            return previous_result if check_method == '_touch_ready' else check(path)
+
+        with patch.object(self.cache, 'probe', return_value=INFO), \
+                patch.object(self.cache, '_check_space'), patch.object(self.cache, 'encode', side_effect=encode):
+            self.assertEqual((await self.cache.prepare(source, force=True))['status'], 'preparing')
+            await asyncio.wait_for(encoding.wait(), 2)
+            job = self.cache.jobs[self.cache.target(source).stem]
+            with patch.object(self.cache, check_method, side_effect=check_while_publishing):
+                request = asyncio.create_task(self.cache.prepare(source, force=True))
+                try:
+                    self.assertTrue(await asyncio.to_thread(checking.wait, 2))
+                    publish.set()
+                    await asyncio.wait_for(job, 2)
+                finally:
+                    publish.set()
+                    checked.set()
+                result = await asyncio.wait_for(request, 2)
+            self.assertEqual(result, {'status': 'ready', 'mode': 'compatible'})
+            self.assertEqual(self.cache.target(source).read_bytes(), b'complete')
+            self.assertEqual(encodes, [source])
+            self.assertFalse(self.cache.jobs)
 
     async def test_same_video_probe_is_shared(self):
         source = self.source('same')
@@ -154,7 +210,9 @@ class PlaybackPerformanceTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(entered.wait(), 1)
                 second = asyncio.create_task(self.cache.prepare(source))
-                await asyncio.sleep(.02)
+                async with asyncio.timeout(1):
+                    while not any(entry['waiters'] == 2 for entry in self.cache.probes.values()):
+                        await asyncio.sleep(.001)
                 first.cancel()
                 await asyncio.gather(first, return_exceptions=True)
                 self.assertTrue(first.cancelled())
@@ -237,11 +295,16 @@ class PlaybackPerformanceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_close_clears_probes_even_when_task_has_not_started(self):
         source = self.source('closing')
-        task = asyncio.create_task(self.cache.prepare(source))
-        await asyncio.sleep(0)
-        self.assertTrue(self.cache.probes)
-        await self.cache.close()
-        await asyncio.gather(task, return_exceptions=True)
+        async def wait_to_probe(*args):
+            await asyncio.Event().wait()
+
+        with patch.object(self.cache, 'probe_record', side_effect=wait_to_probe):
+            task = asyncio.create_task(self.cache.prepare(source))
+            async with asyncio.timeout(1):
+                while not self.cache.probes:
+                    await asyncio.sleep(.001)
+            await self.cache.close()
+            await asyncio.gather(task, return_exceptions=True)
         self.assertFalse(self.cache.probes)
         self.assertEqual(self.cache.active_probes, 0)
 

@@ -17,11 +17,11 @@ vm.runInContext(source.slice(source.indexOf('  function paintSound()'), source.i
 button.events.click(); assert.equal(videos[0].muted, true, '用户可以手动关闭声音');
 button.events.click(); assert.equal(videos[0].muted, false, '用户可以再次打开声音');
 
-const ids = Object.fromEntries(['cookie-state', 'cookie', 'clear-cookie', 'cookie-account', 'quality-policy', 'download-dir', 'download-dir-hint', 'script-server', 'script-token', 'reveal-token'].map(id => [id, {}]));
+const ids = Object.fromEntries(['cookie-state', 'cookie', 'clear-cookie', 'cookie-account', 'quality-policy', 'request-delay-seconds', 'download-concurrency', 'download-dir', 'download-dir-hint', 'script-server', 'script-token', 'reveal-token'].map(id => [id, {}]));
 let resolveStatus; let statusPainted = false; let legacyLoaded = false;
 const status = new Promise(resolve => { resolveStatus = resolve; });
 const state = { navigation: 1, view: 'settings', token: 'synthetic-test', commentEntry: { refreshSettings: async () => {} } };
-const settingsContext = vm.createContext({ state, $: id => ids[id], location: { origin: 'https://test.example' }, showStatus() { statusPainted = true; }, loadLegacy: async () => { legacyLoaded = true; }, setTimeout: fn => { queueMicrotask(fn); return 1; }, clearTimeout() {}, api: path => path === '/api/status' ? status : Promise.resolve({ cookie_configured: false, quality_policy: 'upstream', download_dir: '/media', media_root: '/media' }) });
+const settingsContext = vm.createContext({ state, $: id => ids[id], location: { origin: 'https://test.example' }, showStatus() { statusPainted = true; }, loadLegacy: async () => { legacyLoaded = true; }, loadSenderTokens: async () => {}, setTimeout: fn => { queueMicrotask(fn); return 1; }, clearTimeout() {}, api: path => path === '/api/status' ? status : Promise.resolve({ cookie_configured: false, quality_policy: 'upstream', download_dir: '/media', media_root: '/media' }) });
 vm.runInContext(source.slice(source.indexOf('  function paintCookieStatus('), source.indexOf('  async function loadLegacy(')) + '\nglobalThis.loadSettings = loadSettings;', settingsContext);
 const loading = settingsContext.loadSettings();
 await tick();
@@ -58,8 +58,13 @@ class AuthorNode {
 const authorList = new AuthorNode('div');
 const authorState = { navigation: 1, authorsGeneration: 0, view: 'favorites', commentEntry: { refreshBatch() {} } };
 let interval = 4320;
+const searchAuthor = {options: [], value: '', append(option) { this.options.push(option); }};
+const searchQuery = {value: ''}, authorNavigations = [];
+let identity = 'sec_uid:MS4wLjAB_first';
 const authorContext = vm.createContext({
-  state: authorState, $: id => ['favorite-author-list', 'author-list'].includes(id) ? authorList : { value: '' },
+  state: authorState, $: id => ['favorite-author-list', 'author-list'].includes(id) ? authorList :
+    id === 'search-author' ? searchAuthor : id === 'search-query' ? searchQuery : {value: ''},
+  navigate: async view => authorNavigations.push([view, searchAuthor.options.find(option => option.value === searchAuthor.value)?.libraryAuthor, searchQuery.value]),
   element: (tag, className, text) => new AuthorNode(tag, className, text),
   action: (label, invoke) => Object.assign(new AuthorNode('button', '', label), { invoke }),
   Option: function (label, value) { return { label, value }; },
@@ -67,10 +72,12 @@ const authorContext = vm.createContext({
   frequencyValues: { 4320: 'three_days', 10080: 'weekly' }, formatDate: () => '', notice() {}, empty() {},
   api: async (path, method, body) => {
     if (method === 'PATCH') interval = body.frequency === 'weekly' ? 10080 : 4320;
-    return path === '/api/authors/history' ? [{ id: 'author', name: '博主', url: 'https://example.test', enabled: true, registered: true, favorite: true, interval_minutes: interval }] : {};
+    return path === '/api/authors/history' ? [{ id: 'author', author_key: identity, name: '博主', url: 'https://www.douyin.com/user/notARealUid', enabled: true, registered: true, favorite: true, interval_minutes: interval }] : {};
   }
 });
-vm.runInContext(source.slice(source.indexOf('  async function loadAuthors('), source.indexOf('  async function loadSettings(')) + '\nglobalThis.loadAuthors = loadAuthors;', authorContext);
+vm.runInContext(source.slice(source.indexOf('  function openLibraryAuthor('), source.indexOf('  function renderWork(')) +
+  source.slice(source.indexOf('  async function loadAuthors('), source.indexOf('  async function loadSettings(')) +
+  '\nglobalThis.loadAuthors = loadAuthors;', authorContext);
 await authorContext.loadAuthors(true);
 const authorCard = authorList.children[1], authorActions = authorCard.children[1];
 authorActions.children.find(node => node.tagName === 'select').value = 'weekly';
@@ -81,6 +88,18 @@ await authorContext.loadAuthors();
 authorList.children[1].children[1].children.find(node => node.tagName === 'select').value = 'weekly';
 await authorList.children[1].children[1].children.find(node => node.textContent === '保存方式').invoke();
 assert.equal(authorList.children[1].children[0].children[0].children[1].textContent, '每7天更新', '订阅页保存频率后应立即刷新卡片');
+
+for (const key of ['sec_uid:MS4wLjAB_first', 'sec_uid:MS4wLjAB_next', null]) {
+  identity = key;
+  searchQuery.value = '上次的搜索词';
+  await authorContext.loadAuthors();
+  await authorList.children[1].children[1].children.find(node => node.textContent === '查看已存作品').invoke();
+  const [view, author, query] = authorNavigations.at(-1);
+  assert.deepEqual([view, author.kind, author.value, query], ['library', key ? 'author_key' : 'author_name', key || '博主', ''], '同名订阅以不同身份打开，缺少身份才回退昵称');
+}
+assert.deepEqual(searchAuthor.options.map(({label, libraryAuthor}) => [label, libraryAuthor.kind, libraryAuthor.value]), [
+  ['博主', 'author_key', 'sec_uid:MS4wLjAB_first'], ['博主', 'author_key', 'sec_uid:MS4wLjAB_next'], ['博主', 'author_name', '博主'],
+]);
 
 for (const favoritesOnly of [false, true]) {
   authorState.view = favoritesOnly ? 'favorites' : 'authors';

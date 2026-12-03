@@ -13,9 +13,9 @@ class Database:
     __FILE = "DouK-Downloader.db"
 
     def __init__(
-        self,
+        self, root=VOLUME,
     ):
-        self.file = VOLUME.joinpath(self.__FILE)
+        self.file = root.joinpath(self.__FILE)
         self.database = None
         self.cursor = None
 
@@ -139,6 +139,6 @@ class Database:
 
     def compatible(self):
         if (
-            old := VOLUME.parent.joinpath(self.__FILE)
+            old := self.file.parent.parent.joinpath(self.__FILE)
         ).exists() and not self.file.exists():
             move(old, self.file)

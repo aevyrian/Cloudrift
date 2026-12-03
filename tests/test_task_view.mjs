@@ -8,12 +8,13 @@ const view = require('../app/static/task-view.js');
 const webSource = readFileSync(new URL('../app/static/app.js', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../app/static/index.html', import.meta.url), 'utf8');
 const { taskTitle, switchView } = require('../app/static/app.js');
+const casHelper = webSource.slice(webSource.indexOf('  function taskDeleteVersion('), webSource.indexOf('  function taskCard('));
 const tasks = [
-  { id: 'running', kind: 'author', status: 'downloading', total: 20, completed: 6, preview: [{ nickname: '山野慢镜头' }] },
-  { id: 'failed', kind: 'author', status: 'failed', total: 10, completed: 2, preview: [{ nickname: '城市漫游' }] },
-  { id: 'confirm', kind: 'detail', status: 'awaiting_confirmation', total: 1, completed: 0, preview: [{ desc: '海边' }] },
+  { id: 'running', row_version: 4, kind: 'author', status: 'downloading', total: 20, completed: 6, preview: [{ nickname: '山野慢镜头' }] },
+  { id: 'failed', kind: 'author', status: 'failed', row_version: 8, total: 10, completed: 2, preview: [{ nickname: '城市漫游' }] },
+  { id: 'confirm', row_version: 5, kind: 'detail', status: 'awaiting_confirmation', total: 1, completed: 0, preview: [{ desc: '海边' }] },
   { id: 'done', kind: 'author', status: 'completed', total: 2, completed: 2, preview: [{ nickname: '摄影笔记' }] },
-  { id: 'paused', kind: 'detail', status: 'paused', total: 2, completed: 1, preview: [{ desc: '稍后继续' }] }
+  { id: 'paused', row_version: 9, kind: 'detail', status: 'paused', total: 2, completed: 1, preview: [{ desc: '稍后继续' }] }
 ];
 assert.deepEqual(view.filterTasks(tasks, 'attention', '', taskTitle).map(t => t.id), ['failed', 'confirm']);
 assert.deepEqual(view.filterTasks(tasks, 'active', '稍后', taskTitle).map(t => t.id), []);
@@ -57,12 +58,53 @@ function fixture({ saved = null, readError = false, writeError = false, onBatch,
   return { ids, choices, application, controller, writes, requests: () => requests, builtCards: () => builtCards };
 }
 
+{
+  const notices = [], requests = [];
+  let onBatch, refreshError;
+  const context = vm.createContext({
+    window: {CloudriftTaskView: {create: options => { onBatch = options.onBatch; }}},
+    $: () => new Element(), taskCard() {}, taskTitle, loadTasks: async () => { if (refreshError) throw refreshError; },
+    api: async (_url, _method, body) => {
+      requests.push(JSON.parse(JSON.stringify(body)));
+      return body.action === 'delete' ? {changed: body.ids, skipped: [], failed: []} :
+        {changed: ['ok', 'slow'], applied: ['ok', 'slow'], stopped: [], skipped: [{id: 'stale'}],
+          failed: [{id: 'slow', stage: 'stop', committed: 'cancel', stop_status: 'timeout', reason: '下载器尚未停止，请稍后重试'},
+            {id: 'locked', stage: 'write', reason: '数据暂时无法写入'}]};
+    },
+    notice: (...args) => notices.push(args),
+  });
+  vm.runInContext(casHelper + webSource.slice(webSource.indexOf('  const taskView ='), webSource.indexOf('  async function loadBrowseHistory')), context);
+  await onBatch('cancel', ['ok', 'slow', 'stale', 'locked']);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][1], true, '批量部分失败必须使用错误提示');
+  assert.match(notices[0][0], /失败.*2/);
+  assert.match(notices[0][0], /slow.*状态已写入.*下载器尚未停止/);
+  assert.match(notices[0][0], /locked.*数据暂时无法写入/);
+  assert.doesNotMatch(notices[0][0], /已处理 2 个/);
+  refreshError = new Error('无法刷新列表');
+  await onBatch('cancel', ['ok', 'slow', 'stale', 'locked']);
+  assert.match(notices.at(-1)[0], /slow.*下载器尚未停止/);
+  assert.match(notices.at(-1)[0], /无法刷新列表/);
+  refreshError = null;
+  await onBatch('delete', ['terminal', 'other', 'open'], {terminal: 0, other: 17, open: 2});
+  assert.deepEqual(requests.at(-1),
+    {action: 'delete', ids: ['terminal', 'other', 'open'], expected_versions: {terminal: 0, other: 17, open: 2}});
+  const versions = Object.fromEntries(Array.from({length: 1001}, (_, i) => [`terminal-${i}`, i]));
+  await onBatch('delete', Object.keys(versions), versions);
+  for (const request of requests.slice(-2)) {
+    assert.deepEqual(request.expected_versions, Object.fromEntries(request.ids.map(id => [id, versions[id]])));
+  }
+  const sent = requests.length;
+  await onBatch('delete', ['unversioned'], {unversioned: undefined});
+  assert.equal(requests.length, sent, '版本缺失时前端不能降级为无 CAS 删除');
+}
+
 try {
-  const operations=[];const bulk=fixture({onBatch:async(action,ids)=>operations.push({action,ids})});bulk.controller.update(tasks);
+  const operations=[];const bulk=fixture({onBatch:async(action,ids,versions)=>operations.push({action,ids,...(versions && {versions})})});bulk.controller.update(tasks);
   bulk.ids['task-filters'].children.find(b=>b.dataset.filter==='attention').click();
   const bulkButton = name => bulk.ids['task-bulk-actions'].children.find(button => button.textContent === name);
   await bulkButton('全部重试').click();assert.deepEqual(operations.at(-1),{action:'retry',ids:['failed']});
-  await bulkButton('全部删除').click();assert.deepEqual(operations.at(-1),{action:'delete',ids:['failed','confirm']});
+  await bulkButton('全部删除').click();assert.deepEqual(operations.at(-1),{action:'delete',ids:['failed','confirm'],versions:{failed:8,confirm:5}});
   await bulkButton('全部暂停').click();assert.deepEqual(operations.at(-1),{action:'pause',ids:['running']},'暂停全部任务不能被筛选限制');
   await bulkButton('全部继续').click();assert.deepEqual(operations.at(-1),{action:'resume',ids:['paused']},'继续全部任务不能被筛选限制');
   let finishBatch;
@@ -169,8 +211,9 @@ try {
     session.controller.update(tasks);
     session.ids['task-list'].children[0].querySelector('.record-actions').children.at(-1).click();
     assert.equal(session.ids['task-detail-dialog'].open, true);
-    const inputs = ['access-key', 'script-token', 'cookie', 'confirm-key', 'legacy-key', 'new-admin-key', 'repeat-admin-key'];
-    for (const id of [...inputs, 'connection', 'feed', 'admin-key-form', 'submit-dialog', 'access-eyebrow', 'access-title', 'access-description', 'access-key-label', 'confirm-key-field', 'legacy-key-field', 'access-hint', 'connect-button']) session.ids[id] = new Element();
+    assert.doesNotMatch(html, /\bid\s*=\s*["']setup-code(?:-field)?["']/i, '测试控件应与当前页面对应');
+    const inputs = ['access-key', 'script-token', 'cookie', 'confirm-key', 'new-admin-key', 'repeat-admin-key'];
+    for (const id of [...inputs, 'connection', 'feed', 'admin-key-form', 'submit-dialog', 'access-eyebrow', 'access-title', 'access-description', 'access-key-label', 'confirm-key-field', 'access-hint', 'connect-button']) session.ids[id] = new Element();
     session.ids.application = session.application;
     session.ids.connection.hidden = true;
     session.ids['submit-dialog'].showModal();
@@ -187,6 +230,11 @@ try {
     });
     vm.runInContext(webSource.slice(webSource.indexOf('  async function api('), webSource.indexOf('  async function initializeConnection(')), context);
     await assert.rejects(vm.runInContext("api('/api/tasks')", context), /请重新登录/);
+    if (status === 403) {
+      assert.equal(state.token, 'synthetic-session', '403 是权限不足，不能退出当前会话');
+      assert.equal(session.ids['task-detail-dialog'].open, true);
+      continue;
+    }
     for (const id of ['task-detail-dialog', 'submit-dialog']) assert.equal(session.ids[id].open, false, `${status} 后必须关闭 ${id}`);
     for (const id of inputs) assert.equal(session.ids[id].value, '', `${status} 后必须清空 ${id}`);
     assert.equal(state.token, '');
@@ -207,13 +255,13 @@ try {
 const calls = [];
 const cardContext = vm.createContext({
   element: (tag, className, text) => { const node = new Element(tag, text); node.className = className; return node; },
-  taskTitle, statusNames: {}, formatDate: () => '刚刚',
+  taskTitle, statusNames: {}, formatDate: () => '刚刚', window: {CloudriftTaskView: view},
   action: (label, callback) => { const node = new Element('button', label); node.invoke = callback; return node; },
   api: async (url, method) => { calls.push({ url, method }); }, loadTasks: async () => {}, notice:()=>{}
 });
 const cardFunction = webSource.slice(webSource.indexOf('  function taskCard(task)'), webSource.indexOf('  const taskView ='));
 assert.ok(cardFunction.startsWith('  function taskCard(task)'));
-vm.runInContext(`${cardFunction}\nglobalThis.makeCard = taskCard;`, cardContext);
+vm.runInContext(`${casHelper}${cardFunction}\nglobalThis.makeCard = taskCard;`, cardContext);
 const quality = cardContext.makeCard({ id: 'quality', status: 'awaiting_confirmation', kind: 'detail', link: 'https://example.test', preview: Array.from({length: 6}, (_, i) => ({id: `${i}`, nickname: `用户${i}`, desc: `作品${i}`, width: 1080, height: 1920})) });
 const qualityContent = quality.children[0].children.map(child => child.textContent);
 assert.ok(qualityContent.includes('用户4 · 作品4 · 1080 × 1920'), '画质确认列表显示前五条预览');
@@ -223,9 +271,16 @@ for (const [status, label, suffix] of [['failed', '重试', 'retry'], ['queued',
   await card.querySelector('.record-actions').children.find(node => node.textContent === label).invoke();
   assert.deepEqual(calls.at(-1), { url: `/api/tasks/task%2Fa/${suffix}`, method: 'POST' });
 }
-const deleting=cardContext.makeCard({id:'remove/a',status:'downloading',kind:'detail',link:'https://www.douyin.com/video/123',preview:[]});
-await deleting.querySelector('.record-actions').children.find(n=>n.textContent==='删除').invoke();
-assert.deepEqual(calls.at(-1),{url:'/api/tasks/remove%2Fa',method:'DELETE'});
+for (const status of ['downloading', 'queued', 'paused']) {
+  const deleting=cardContext.makeCard({id:'remove/a',status,row_version:7,kind:'detail',link:'https://www.douyin.com/video/123',preview:[]});
+  await deleting.querySelector('.record-actions').children.find(n=>n.textContent==='删除').invoke();
+  assert.deepEqual(calls.at(-1),{url:'/api/tasks/remove%2Fa?expected_version=7',method:'DELETE'});
+}
+const terminalCard=cardContext.makeCard({id:'terminal',status:'failed',row_version:0,kind:'detail',link:'https://www.douyin.com/video/123',preview:[]});
+await terminalCard.querySelector('.record-actions').children.find(n=>n.textContent==='删除').invoke();
+assert.deepEqual(calls.at(-1),{url:'/api/tasks/terminal?terminal_only=true&expected_version=0',method:'DELETE'});
+const unversioned=cardContext.makeCard({id:'unversioned',status:'failed',kind:'detail',link:'https://www.douyin.com/video/123',preview:[]});
+await assert.rejects(unversioned.querySelector('.record-actions').children.find(n=>n.textContent==='删除').invoke(), /版本/);
 assert.equal(view.bulkEligible({status:'failed'},'retry'),true);
 assert.equal(view.bulkEligible({status:'completed'},'retry'),false);
 assert.equal(view.bulkEligible({status:'downloading'},'cancel'),true);

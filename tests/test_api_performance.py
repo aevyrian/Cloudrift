@@ -20,10 +20,10 @@ class ApiPerformanceTests(unittest.TestCase):
     def test_comment_write_does_not_delay_health(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            app = make_app(root/'data', root/'media', token='synthetic-key')
+            app = make_app(root/'data', root/'media', token='synthetic-key_V9!7')
             app.router.lifespan_context = no_worker
             store = app.state.store
-            work = '7431234567890123456'
+            work = '7000000000000000007'
             store.save_work({'id': work, 'type': '视频'}, ['video.mp4'])
             setup_comment_accounts(store)
             entered, release = threading.Event(), threading.Event()
@@ -36,7 +36,7 @@ class ApiPerformanceTests(unittest.TestCase):
                 responses = []
                 def post():
                     responses.append(client.post(f'/api/works/{work}/comments',
-                        headers={'Authorization': 'Bearer synthetic-key'},
+                        headers={'Authorization': 'Bearer synthetic-key_V9!7'},
                         json={'action': 'save', 'account_role': 'primary', 'allow_primary': True}))
                 thread = threading.Thread(target=post)
                 thread.start()
