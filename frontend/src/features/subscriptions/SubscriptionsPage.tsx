@@ -5,6 +5,7 @@ import type { FeatureContext, PageSlotProps } from '../contracts.ts';
 import { Dialog, EmptyState, Icon } from '../../ui/index.ts';
 import { dateLabel, errorText, useAction } from '../settings/shared.ts';
 import { CommentBatch } from '../comments/CommentBatch.tsx';
+import { TaskReceipt } from '../workbench/TaskReceipt.tsx';
 import { feedPath, findManagementAuthor, frequencies, frequencyOf, mergeFeed } from './model.ts';
 import type { Author, CursorPage, FeedWork } from './model.ts';
 
@@ -214,16 +215,20 @@ function AddAuthor({ context, changed, suggestedUrl }: { context: FeatureContext
   const [editedUrl, setUrl] = useState<string>();
   const url = editedUrl ?? suggestedUrl ?? '';
   const [frequency, setFrequency] = useState('once');
+  const [receipt, setReceipt] = useState<{ id?: unknown; message: string }>();
   const action = useAction();
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!url.trim()) return;
-    void action.run(async () => {
+    void action.run(async signal => {
+      setReceipt(undefined);
       const author = await context.apiClient.request<Author>('/api/authors', { method: 'POST', body: { url: url.trim(), frequency } });
-      setUrl(''); changed();
-      await context.apiClient.request('/api/authors/' + encodeURIComponent(author.id) + '/check', { method: 'POST' });
+      if (!signal.aborted) { setUrl(''); changed(); }
+      // Keep the existing registration + first check sequence even if the form unmounts.
+      const result = await context.apiClient.request<{ id?: unknown }>('/api/authors/' + encodeURIComponent(author.id) + '/check', { method: 'POST' });
+      if (signal.aborted) return;
       changed();
-      context.showToast({ message: frequency === 'once' ? '博主已登记，已提交一次检查' : '订阅已保存，已提交首次检查' });
+      setReceipt({ id: result?.id, message: frequency === 'once' ? '博主已登记，检查已接收。' : '订阅已保存，首次检查已接收。' });
     });
   }
   return <form className="pc-panel pc-stack" onSubmit={submit}>
@@ -235,6 +240,7 @@ function AddAuthor({ context, changed, suggestedUrl }: { context: FeatureContext
       </select>
       <button className="btn primary" disabled={action.busy}>添加博主</button>
     </div>
+    {receipt && <TaskReceipt context={context} id={receipt.id} message={receipt.message} />}
     {action.error && <p className="pc-error" role="alert">{action.error}</p>}
   </form>;
 }
@@ -243,6 +249,7 @@ function AuthorRow({ author, identity, located, context, changed }: {
 }) {
   const [confirm, setConfirm] = useState(false);
   const [batch, setBatch] = useState(false);
+  const [checkReceipt, setCheckReceipt] = useState<{ id?: unknown }>();
   const summary = useRef<HTMLElement>(null);
   const action = useAction();
   useEffect(() => {
@@ -273,15 +280,19 @@ function AuthorRow({ author, identity, located, context, changed }: {
           {frequencyOf(author) === 'custom' && <option value="custom">既有周期 · {author.interval_minutes} 分钟</option>}
         </select></label>
         <button className="btn" type="button" disabled={action.busy} onClick={() => patch({ enabled: !author.enabled })}>{author.enabled ? '暂停追更' : '启用原周期'}</button>
-        <button className="btn" type="button" disabled={action.busy} onClick={() => void action.run(async () => {
-          await context.apiClient.request(path + '/check', { method: 'POST' }); changed();
-          context.showToast({ message: '已提交检查，同链接活动任务会复用。' });
+        <button className="btn" type="button" disabled={action.busy} onClick={() => void action.run(async signal => {
+          setCheckReceipt(undefined);
+          const result = await context.apiClient.request<{ id?: unknown }>(path + '/check', { method: 'POST', signal });
+          if (signal.aborted) return;
+          changed();
+          setCheckReceipt({ id: result?.id });
         })}>立即检查补齐</button>
         <button className="btn" type="button" onClick={() => context.navigate(section('workbench', { author_id: author.id }))}>查看任务</button>
         <button className="btn" type="button" onClick={() => setBatch(true)}>批量补评</button>
         <button className="btn pc-danger" type="button" onClick={() => setConfirm(true)}>删除博主登记</button>
       </div>
     </details>
+    {checkReceipt && <TaskReceipt context={context} id={checkReceipt.id} message="检查已接收。" />}
     {action.error && <p role="alert" className="pc-error">{action.error}</p>}
     {confirm && <Dialog title="删除博主登记" onClose={() => { if (!action.busy) setConfirm(false); }}>
       <div className="pc-stack"><p>移除该博主的登记和追更设置，不删除本地媒体。</p>

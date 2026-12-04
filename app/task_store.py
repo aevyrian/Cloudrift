@@ -115,19 +115,31 @@ def _active_rate_limit(store, db, now):
     return deadline if deadline > now else 0
 
 
-def _describe_v2(store, row, queue, rate_limit):
+def _describe_v2(store, row, queue, rate_limit, *, disk_low):
     task = store._describe_task(row, queue)
-    if task is not None:
-        task.update(_display_state(task | {'queue_rate_limit_until': rate_limit}, now=queue.now))
+    if task is None:
+        return None
+    task.update(_display_state(task | {'queue_rate_limit_until': rate_limit}, now=queue.now))
+    task['auto_resume_at'] = None
+    task['disk_blocked'] = False
+    # The scheduler claims only queued, due rows with an open queue and available space.
+    # In particular, it does not auto-claim a rate_limited row after the cooldown.
+    if task['status'] == 'queued' and not queue.paused and not task['pause_source']:
+        if disk_low:
+            task['disk_blocked'] = True
+        else:
+            deadline = max(queue.cooldown, task['retry_at'])
+            if deadline > queue.now:
+                task['auto_resume_at'] = deadline
     return task
 
 
-def task_detail_v2(store, task_id):
+def task_detail_v2(store, task_id, *, disk_low=False):
     with store.connect(read_only=True) as db:
         db.execute('BEGIN')
         queue = store._queue_state(db)
         row = db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
-        return _describe_v2(store, row, queue, _active_rate_limit(store, db, queue.now))
+        return _describe_v2(store, row, queue, _active_rate_limit(store, db, queue.now), disk_low=disk_low)
 
 
 def task_page(store, task_filter, offset, limit, since, *, disk_low=False):
@@ -159,7 +171,7 @@ def task_page(store, task_filter, offset, limit, since, *, disk_low=False):
             WHERE {where} ORDER BY t.created_at DESC,t.rowid DESC LIMIT :limit OFFSET :offset""",
                           params | {'limit': limit, 'offset': offset})
         return {'version': version, 'not_modified': False, 'bucket_counts': counts, 'total': total,
-                'items': [_describe_v2(store, row, queue, rate_limit) for row in rows],
+                'items': [_describe_v2(store, row, queue, rate_limit, disk_low=disk_low) for row in rows],
                 'next_offset': offset + limit if offset + limit < total else None,
                 'queue_paused': queue.paused, 'queue_resume_at': queue.cooldown,
                 'download_busy': bool(store._media_due(db, queue))}

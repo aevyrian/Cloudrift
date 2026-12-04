@@ -191,7 +191,7 @@ def register_task_routes(app, *, store, service, disk_guard, authorize, sender_o
 
     @app.get('/api/tasks/v2/{task_id}', dependencies=[Depends(authorize)])
     def get_task_detail_v2(task_id: str):
-        return public_task(task_detail_v2(store, task_id))
+        return public_task(task_detail_v2(store, task_id, disk_low=disk_guard.snapshot()['disk_low']))
 
     @app.get('/api/tasks/{task_id}', dependencies=[Depends(authorize)])
     def task_detail(task_id: str):
@@ -269,6 +269,7 @@ def register_task_routes(app, *, store, service, disk_guard, authorize, sender_o
 
     async def apply_batch(action, ids, *, selection=None, terminal_only=False, versions=None, frozen=False):
         applied, stopped, skipped, failed = [], [], [], []
+        retry_tasks = []
         for task_id in dict.fromkeys(ids):
             stage = 'write'
             committed = None
@@ -281,7 +282,9 @@ def register_task_routes(app, *, store, service, disk_guard, authorize, sender_o
 
             try:
                 if action == 'retry':
-                    await write(store.requeue_task)
+                    retried = await write(store.requeue_task)
+                    if frozen:
+                        retry_tasks.append({'source_id': task_id, 'task_id': retried['id']})
                 elif action == 'resume':
                     def resume(task_id, **kwargs):
                         return service._resume_with_disk_check(store.resume_task, task_id, **kwargs)
@@ -324,7 +327,10 @@ def register_task_routes(app, *, store, service, disk_guard, authorize, sender_o
                     skipped.append(result)
                 else:
                     failed.append(result | {'stage': stage})
-        return _batch_result(applied, stopped, skipped, failed)
+        result = _batch_result(applied, stopped, skipped, failed)
+        if action == 'retry' and frozen:
+            result['retry_tasks'] = retry_tasks
+        return result
 
     async def apply_global_batch(action, items):
         def write():
