@@ -69,6 +69,18 @@ def author_target_id(url):
     return match[1] if match else ''
 
 
+_AUTHOR_MERGE_EVIDENCE = '_cloudrift_author_merge_evidence'
+
+
+def _task_preview(raw):
+    preview = json.loads(raw)
+    if isinstance(preview, list) and preview and isinstance(preview[0], dict):
+        evidence = preview[0].pop(_AUTHOR_MERGE_EVIDENCE, None)
+        if isinstance(evidence, dict):
+            return preview, evidence
+    return preview, None
+
+
 def author_batch(items, target='', *, strict=False):
     if strict and not target:
         return {}
@@ -585,14 +597,16 @@ class Store:
         return True
 
     @staticmethod
-    def task_dict(row):
+    def task_dict(row, *, include_author_merge=False):
         if not row:
             return None
         result = dict(row)
         result.pop('subscription_origin', None)
-        result.pop('author_merge_pending', None)
+        merge_pending = result.pop('author_merge_pending', 0)
         if "preview" in result:
-            result["preview"] = json.loads(result["preview"])
+            result["preview"], evidence = _task_preview(result["preview"])
+            if include_author_merge:
+                result.update(author_merge_pending=bool(merge_pending), author_merge_evidence=evidence)
         if "preview_nicknames" in result:
             result["preview_nicknames"] = json.loads(result["preview_nicknames"])
         result["accept_quality"] = bool(result["accept_quality"])
@@ -644,8 +658,8 @@ class Store:
         return actions
 
     @classmethod
-    def _describe_task(cls, row, queue):
-        task = cls.task_dict(row)
+    def _describe_task(cls, row, queue, *, include_author_merge=False):
+        task = cls.task_dict(row, include_author_merge=include_author_merge)
         if not task:
             return None
         status, origin = task['status'], task.pop('pause_origin')
@@ -669,10 +683,7 @@ class Store:
         with self.connect() as db:
             db.execute('BEGIN')
             row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-            task = self._describe_task(row, self._queue_state(db))
-            if task and include_author_merge:
-                task['author_merge_pending'] = bool(row['author_merge_pending'])
-            return task
+            return self._describe_task(row, self._queue_state(db), include_author_merge=include_author_merge)
 
     def tasks(self, summary=False):
         with self.connect(read_only=summary) as db:
@@ -793,31 +804,42 @@ class Store:
         with self.connect() as db:
             self._extend_queue_cooldown(db, deadline, rate_limited=rate_limited)
 
-    def update_task(self, task_id, pause_seconds=0, *, expected_statuses=(), expected_author_batch=None, **values):
+    def _check_author_batch(self, db, task_id, row, expected, *, preview_update=False, pause_seconds=0):
+        # Both preview updates and terminal/retry decisions hold BEGIN IMMEDIATE.
+        if not row or row['status'] not in ACTIVE_TASKS:
+            return False
+        preview, evidence = _task_preview(row['preview'])
+        if (preview, bool(row['author_merge_pending']), evidence) == expected:
+            return True
+        if not preview_update:
+            paused = self._queue_state(db).paused
+            db.execute('UPDATE tasks SET status=?,pause_origin=?,message=?,updated_at=? WHERE id=?',
+                       ('paused' if paused else 'queued', 'global' if paused else '',
+                        '已合并原批次，等待继续核对', stamp(), task_id))
+            if pause_seconds:
+                self._extend_queue_cooldown(db, time.time() + pause_seconds)
+        return False
+
+    def update_task(self, task_id, pause_seconds=0, *, expected_statuses=(), expected_author_batch=None,
+                    author_merge_evidence=None, **values):
         allowed = {"status", "message", "completed", "total", "accept_quality", "large_approved", "preview"}
         if not values or not set(values) <= allowed:
             raise ValueError("任务更新字段无效")
         if "preview" in values:
-            values["preview"] = json.dumps(values["preview"], ensure_ascii=False)
+            preview = values["preview"]
+            if author_merge_evidence and preview:
+                # Keep the existing preview-array shape for SQL summaries and rollback readers.
+                preview = [{**preview[0], _AUTHOR_MERGE_EVIDENCE: author_merge_evidence}, *preview[1:]]
+            values["preview"] = json.dumps(preview, ensure_ascii=False)
         values["updated_at"] = stamp()
         with self.connect() as db:
             if expected_author_batch is not None:
                 db.execute('BEGIN IMMEDIATE')
                 row = db.execute('SELECT status,preview,author_merge_pending FROM tasks WHERE id=?', (task_id,)).fetchone()
-                if not row or row['status'] not in ACTIVE_TASKS:
+                if not self._check_author_batch(db, task_id, row, expected_author_batch,
+                                                preview_update='preview' in values, pause_seconds=pause_seconds):
                     return False
-                batch = (json.loads(row['preview']), bool(row['author_merge_pending']))
-                if batch != expected_author_batch:
-                    if 'preview' in values:
-                        return False  # Let the parser keep its fresh results and retry the merge.
-                    paused = self._queue_state(db).paused
-                    db.execute('UPDATE tasks SET status=?,pause_origin=?,message=?,updated_at=? WHERE id=?',
-                               ('paused' if paused else 'queued', 'global' if paused else '',
-                                '已合并原批次，等待继续核对', values['updated_at'], task_id))
-                    if pause_seconds:
-                        self._extend_queue_cooldown(db, time.time() + pause_seconds)
-                    return False
-                if 'preview' in values and batch[1]:
+                if 'preview' in values and row['author_merge_pending']:
                     values['author_merge_pending'] = 0
             if values.get('status') not in {None, 'paused'}:
                 values['pause_origin'] = ''
@@ -849,12 +871,16 @@ class Store:
             db.execute("UPDATE tasks SET deferred_size=? WHERE id=?", (count, task_id))
             return False
 
-    def schedule_task_retry(self, task_id, reason, completed=None, pause_seconds=0):
+    def schedule_task_retry(self, task_id, reason, completed=None, pause_seconds=0, *, expected_author_batch=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT status,retry_at,completed FROM tasks WHERE id=?", (task_id,)).fetchone()
+            row = db.execute("SELECT status,retry_at,completed,preview,author_merge_pending FROM tasks WHERE id=?",
+                             (task_id,)).fetchone()
             if not row or row['status'] not in ('parsing', 'downloading', 'failed', 'interrupted'):
-                return
+                return False
+            if expected_author_batch is not None and not self._check_author_batch(
+                    db, task_id, row, expected_author_batch, pause_seconds=pause_seconds):
+                return False
             now = time.time()
             if row['retry_at']:
                 status, retry_at = 'cancelled', row['retry_at']
@@ -871,6 +897,7 @@ class Store:
                 self._extend_queue_cooldown(db, now + pause_seconds)
         if status == 'cancelled':
             logging.getLogger(__name__).warning("任务 %s 自动补跑失败：%s", task_id, reason)
+        return True
 
     def claim_task(self):
         with self.connect() as db:
@@ -1039,7 +1066,7 @@ class Store:
             if duplicate and task['kind'] == 'author':
                 target = author_target_id(task['link'])
                 short = not target
-                latest = json.loads(duplicate['preview'])
+                latest, _ = _task_preview(duplicate['preview'])
                 if short:
                     owners = {owner if isinstance(owner, str) else ''
                               for owner in (item.get('sec_uid') for item in author_batch(latest).values())}
@@ -1047,7 +1074,8 @@ class Store:
                         target = next(iter(owners)) or ''
                     if target.lower() == 'self' or not parse_author_key(f'sec_uid:{target}'):
                         target = ''
-                original = author_batch(json.loads(task['preview']), target, strict=short)
+                original_items, _ = _task_preview(task['preview'])
+                original = author_batch(original_items, target, strict=short)
                 successor = author_batch(latest, target, strict=short)
                 if short and not original:
                     # Without a confirmed match, let the old task verify its own redirect.

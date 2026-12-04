@@ -290,10 +290,132 @@ const pillArrow=nativeButton(()=>({left:804,top:pillTop+4,width:36,height:34}),{
 pillArrow.parentElement=nativePill;
 const collision=browser('https://www.douyin.com/?recommend=1',{feed:nativeFeed,nativeControls:[pillArrow]});
 const toggleBox=b=>Object.fromEntries(['left','top','width','height'].map(k=>[k,parseFloat(b.host.style[k])]));
-assert.ok(!overlaps(toggleBox(collision),nativePill.getBoundingClientRect()),'播放器外层无标签药丸也要避开完整轮廓');
+assert.ok(collision.byClass('toggle').style.visibility==='hidden'||!overlaps(toggleBox(collision),nativePill.getBoundingClientRect()),'无标签单控件不得被可点击入口压盖');
 pillTop=260;collision.callbacks.resize();while(collision.frame.length)collision.frame.shift()();
 assert.equal(collision.host.style.top,'102px','药丸移开后自动回到原定位');
 pillTop=48;
+
+// Each drawer gets a distinct player width and x-offset. Drawer names must not select the rule.
+function drawerScene(label, x, {unlabelled=false, capsule=true, top=145, modal=false,
+  playerWidth=x+88, drawerLeft=x+88, drawerRight=1180, drawerTop=0, drawerHeight=700, drawerOpen=true, playerBackdrop=false}={}) {
+  let pillTop=top, shown=capsule, fullPair=true, drawerVisible=drawerOpen, paneLeft=drawerLeft;
+  const box=(rect,style={},attrs={})=>{
+    const parent=nativeButton(rect,style);
+    parent.getAttribute=key=>attrs[key]??null;
+    parent.contains=el=>{for(let n=el;n;n=n.parentElement)if(n===parent)return true;return false;};
+    parent.getClientRects=()=>[parent.getBoundingClientRect()];
+    return parent;
+  };
+  const player=box(()=>({left:0,top:0,width:playerWidth,height:700}));
+  const drawer=box(()=>({left:paneLeft,top:drawerTop,width:drawerRight-paneLeft,height:drawerHeight}),{}, {'aria-label':label});
+  if(playerBackdrop){
+    const backdrop=box(()=>({left:0,top:0,width:playerWidth,height:700}));
+    const video=box(()=>({left:playerWidth/2,top:0,width:playerWidth/2,height:700}));
+    video.matches=s=>s.includes('video');
+    player.children=[backdrop,video];backdrop.parentElement=video.parentElement=player;
+  }
+  const shell=box(()=>({left:0,top:0,width:1200,height:800}));
+  shell.children=[player,drawer];player.parentElement=drawer.parentElement=shell;
+  drawer.computedStyle={get visibility(){return drawerVisible?'visible':'hidden'}};
+  player.closest=s=>s.includes('dialog')?shell:null;
+  const ai=box(()=>({left:x,top:pillTop+122,width:50,height:48}),{borderRadius:'13px'});
+  ai.matches=s=>s.includes('.ai-douyin-entry');
+  const avatar=box(()=>({left:x+5,top:pillTop+188,width:40,height:40}));avatar.href=creator.href;
+  const pill=box(()=>({left:x+5.5,top:pillTop,width:40,height:104}),{borderRadius:'24px',get visibility(){return shown?'visible':'hidden'}});
+  const upWrap=box(()=>({left:x+6,top:pillTop+1,width:39,height:50}));
+  const downWrap=box(()=>({left:x+6,top:pillTop+52,width:39,height:51}));
+  const up=box(()=>({left:x+9,top:pillTop+5,width:32,height:39}),{cursor:'pointer'},unlabelled?{}:{'aria-label':'上一个视频'});
+  const down=box(()=>({left:x+9,top:pillTop+60,width:32,height:39}),{cursor:'pointer'},unlabelled?{}:{title:'下一个视频'});
+  const svgUp=box(()=>({left:x+16,top:pillTop+17,width:18,height:12}));
+  const svgDown=box(()=>({left:x+16,top:pillTop+71,width:18,height:12}));
+  ai.parentElement=avatar.parentElement=pill.parentElement=player;
+  upWrap.parentElement=downWrap.parentElement=pill;
+  up.parentElement=upWrap;down.parentElement=downWrap;
+  svgUp.parentElement=up;svgDown.parentElement=down;
+  pill.querySelector=s=>s.includes('svg')?svgUp:null;
+  const query=s=>{
+    const result=[];
+    if(s.includes('video-player-ai'))result.push(ai);
+    if(s==='[data-e2e="video-avatar"]')result.push(avatar);
+    if(!unlabelled&&s.includes('上一'))result.push(...(fullPair?[up,down]:[up]));
+    if(s.includes('svg'))result.push(...(fullPair?[svgUp,svgDown]:[svgUp]));
+    return result;
+  };
+  pill.querySelectorAll=query;
+  const distant=box(()=>({left:1110,top:340,width:40,height:104}),{borderRadius:'24px'});
+  const remoteUp=box(()=>({left:1114,top:345,width:32,height:39}),{}, {'aria-label':'上一个视频'});
+  const remoteDown=box(()=>({left:1114,top:390,width:32,height:39}),{}, {'aria-label':'下一个视频'});
+  remoteUp.parentElement=remoteDown.parentElement=distant;distant.parentElement=drawer;
+  distant.querySelectorAll=()=>[remoteUp,remoteDown];
+  player.querySelectorAll=query;
+  shell.querySelectorAll=s=>[...query(s),...(s.includes('上一')?[remoteUp,remoteDown]:[])];
+  player.matches=s=>modal&&s==='[data-e2e="video-detail"], [data-e2e="note-detail"]'||feed.matches(s);
+  player.getAttribute=feed.getAttribute;
+  player.querySelector=s=>s==='a[data-e2e="video-author-name"], a[data-e2e="video-avatar"]'?avatar:null;
+  shell.querySelector=()=>null;
+  const url=modal?`https://www.douyin.com/?modal_id=${feedId}`:'https://www.douyin.com/?recommend=1';
+  const b=browser(url,{feed:player,preview:modal?player:null,nativeControls:[up,down,svgUp,svgDown]});
+  const assertedAnchor=(rect,message)=>{
+    const cloud=toggleBox(b);
+    assert.equal(b.byClass('toggle').style.visibility,'',message+' 可见');
+    assert.ok(Math.abs(cloud.left+cloud.width/2-rect.left-rect.width/2)<=1,message+' 中心误差≤1 CSS px');
+    assert.equal(cloud.top+cloud.height+12,rect.top,message+' 正上方间距12px');
+  };
+  return {b,drawer,pill,ai,assertedAnchor,
+    move(top){pillTop=top;b.callbacks.resize();while(b.frame.length)b.frame.shift()()},
+    showCapsule(value){shown=value;b.callbacks.detect()},
+    showPair(value){fullPair=value;b.callbacks.detect()},
+    showDrawer(value){drawerVisible=value;b.callbacks.detect()},
+    moveDrawer(left){paneLeft=left;b.callbacks.detect()}};
+}
+for (const [label,x] of [['TA的作品',508],['评论',340],['AI',617],['私信',530],['其他抽屉',630]]) {
+  const s=drawerScene(label,x,{unlabelled:label==='AI',modal:label==='私信'});
+  s.assertedAnchor(s.pill.getBoundingClientRect(),label);
+  assert.ok(toggleBox(s.b).left+toggleBox(s.b).width<=s.drawer.getBoundingClientRect().left,label+' 不能进入抽屉');
+  s.showDrawer(false);
+  s.assertedAnchor(s.pill.getBoundingClientRect(),label+' 抽屉关闭仍与胶囊同轴');
+  s.showCapsule(false);
+  s.assertedAnchor(s.ai.getBoundingClientRect(),label+' 胶囊移除后回到 AI 正上方');
+}
+const noRailTrap=drawerScene('评论',520,{capsule:false}); // 图 4：旁侧存在其他控件也不应吸附
+noRailTrap.assertedAnchor(noRailTrap.ai.getBoundingClientRect(),'同列无胶囊时忽略右侧较低的切换胶囊');
+const fitsThenHides=drawerScene('私信',510);
+activate(fitsThenHides.b);
+const railButton=fitsThenHides.b.byClass('toggle');
+assert.equal(railButton.getAttribute('aria-expanded'),'true');
+fitsThenHides.move(44);
+assert.equal(railButton.style.visibility,'hidden','空间不足不向左右迁移');
+assert.equal(railButton.getAttribute('aria-expanded'),'false','空间不足应收起原有下载面板');
+fitsThenHides.move(145);
+fitsThenHides.assertedAnchor(fitsThenHides.pill.getBoundingClientRect(),'空间恢复');
+assert.equal(railButton.getAttribute('aria-expanded'),'false','空间恢复不自动撑开面板');
+const drawerOverRail=drawerScene('覆盖视频的右抽屉',620,{playerWidth:900,drawerLeft:610,drawerRight:900,drawerOpen:false,playerBackdrop:true});
+const overlaidToggle=drawerOverRail.b.byClass('toggle');
+drawerOverRail.assertedAnchor(drawerOverRail.pill.getBoundingClientRect(),'背景不构成右抽屉');
+for(let cycle=0;cycle<2;cycle++){
+  activate(drawerOverRail.b);
+  assert.equal(overlaidToggle.getAttribute('aria-expanded'),'true');
+  drawerOverRail.moveDrawer(610);
+  drawerOverRail.showDrawer(true);
+  for(const drawerLeft of [610,450,449]){
+    drawerOverRail.moveDrawer(drawerLeft);
+    assert.equal(overlaidToggle.style.visibility,'hidden',`抽屉在 ${drawerLeft} 覆盖云朵时始终隐藏`);
+    assert.equal(overlaidToggle.getAttribute('aria-expanded'),'false','覆盖时收起已开的面板');
+  }
+  drawerOverRail.showDrawer(false);
+  drawerOverRail.assertedAnchor(drawerOverRail.pill.getBoundingClientRect(),'关闭抽屉后恢复同轴');
+  assert.equal(overlaidToggle.getAttribute('aria-expanded'),'false','关闭抽屉后不自动重开面板');
+}
+const slotOnly=drawerScene('只挡住云朵槽位的右抽屉',620,{playerWidth:900,drawerLeft:610,drawerRight:900,drawerHeight:170});
+assert.equal(slotOnly.b.byClass('toggle').style.visibility,'hidden','抽屉只挡云朵没挡 AI 也应隐藏');
+const aiOnly=drawerScene('在云朵槽位下方的右抽屉',620,{playerWidth:900,drawerLeft:610,drawerRight:900,drawerTop:200});
+aiOnly.assertedAnchor(aiOnly.pill.getBoundingClientRect(),'槽位未被覆盖时仍保留云朵');
+const wideScope=drawerScene('分栏边界',340,{playerWidth:900,drawerLeft:380});
+assert.equal(wideScope.b.byClass('toggle').style.visibility,'hidden','播放器作用域包含抽屉时仍保留原有右边界');
+const singleArrow=drawerScene('其他抽屉',510);
+singleArrow.showPair(false);
+assert.notEqual(toggleBox(singleArrow.b).top+toggleBox(singleArrow.b).height+12,singleArrow.pill.getBoundingClientRect().top,'单个箭头不是上下胶囊');
+
 const collisionWithoutAI={...nativeFeed,querySelectorAll:s=>s.includes('video-player-ai')?[]:nativeFeed.querySelectorAll(s)};
 const pillOnly=browser('https://www.douyin.com/?recommend=1',{feed:collisionWithoutAI,nativeControls:[pillArrow]});
 assert.ok(!overlaps(toggleBox(pillOnly),nativePill.getBoundingClientRect()),'没有 AI 时也须避让原生切换键');
@@ -841,7 +963,7 @@ for(const bad of [{sec_uid:authorB.split('/').pop(),count:7},{sec_uid:subscribed
 }
 const commentsError=browser(`https://www.douyin.com/video/${sample}`);activate(commentsError);
 const scriptVersion=readFileSync(script,'utf8').match(/^\/\/ @version\s+(\S+)/m)?.[1];
-assert.equal(scriptVersion,'1.13.12');
+assert.equal(scriptVersion,'1.13.13');
 assert.ok(scriptVersion&&commentsError.find(`助手 ${scriptVersion}`),'面板显示当前助手版本');
 commentsError.find('保存评论').click();
 await until(()=>request(commentsError,'POST',`/api/works/${sample}/comments/browser`));
@@ -886,19 +1008,23 @@ assert.equal(blockedBeforeStart.sent.length,0,'已有验证时不发抖音请求
 console.log('PASS: 作品/作者识别、直播博主下载与订阅、单博主缓存/降级/取消、作品总数与切换隔离、订阅与提交反馈、媒体凭据边界、视图暂停、图集边界');
 
 {
-  const {dmPlacement}=createRequire(import.meta.url)('../userscripts/douyin-send.user.js');
-  const base={left:650,top:218,width:44,height:44,panelLeft:220,panelTop:110,panelWidth:360,panelMaxHeight:500};
-  const capsule={left:598,top:169,width:40,height:86};
-  const player={left:0,top:0,width:640,height:800},chat={left:640};
-  const normal=dmPlacement(base,capsule,player,chat,[capsule],false);
-  assert.ok(Math.abs(normal.left+22-618)<=1);
-  assert.equal(normal.top+44,157);
-  assert.equal(normal.closePanel,false);
-  assert.equal(dmPlacement(base,capsule,player,chat,[capsule],true).closePanel,false);
-  const narrow=dmPlacement(base,capsule,{...player,width:610},chat,[capsule],true);
+  const anchor={left:600,top:264,width:44,height:44,radius:12};
+  const pill={left:602,top:152,width:40,height:94};
+  const bounds={width:1200,height:800};
+  const locked={reference:pill,left:0,right:650,top:0,bottom:780};
+  const slot=senderPosition(anchor,bounds,300,[pill],locked);
+  assert.equal(slot.left+slot.width/2,622);
+  assert.equal(slot.top+slot.height+12,pill.top);
+  assert.equal(slot.closePanel,false);
+  const narrow=senderPosition(anchor,bounds,300,[pill],{...locked,right:638});
   assert.equal(narrow.blocked,true);
   assert.equal(narrow.closePanel,true);
-  assert.equal(dmPlacement(base,capsule,player,chat,[capsule],false).closePanel,false);
-  assert.strictEqual(dmPlacement(base,capsule,player,null,[capsule],true),base);
-  assert.equal(dmPlacement({...base,panelLeft:400},capsule,player,chat,[capsule],true).closePanel,true);
+  assert.equal(narrow.left,slot.left,'边界收窄不得水平回退');
+  const covered=senderPosition(anchor,bounds,300,[pill,{left:slot.left,top:slot.top,width:44,height:44}],locked);
+  assert.equal(covered.blocked,true);
+  assert.equal(covered.left,slot.left,'槽位被原生控件占据不得横跳');
+  const compactAI={...anchor,left:110},compactPill={...pill,left:112};
+  const compact=senderPosition(compactAI,bounds,300,[compactPill],{...locked,right:250,reference:compactPill});
+  assert.equal(compact.blocked,false,'原生按钮有位置');
+  assert.equal(compact.closePanel,true,'不能用竖向面板盖住上下切换箭头');
 }

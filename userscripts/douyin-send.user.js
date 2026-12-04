@@ -3,7 +3,7 @@
 // @name:zh      抖音收藏库助手
 // @name:zh-CN   抖音收藏库助手
 // @namespace    douyin-local-library
-// @version      1.13.12
+// @version      1.13.13
 // @description  识别当前作品与博主，查看更新状态，按需下载并设置追更周期。
 // @match        https://www.douyin.com/*
 // @match        https://douyin.com/*
@@ -84,37 +84,32 @@
     const secUid=reactWork(scope,detail)?.authorInfo?.secUid;
     return typeof secUid==='string'&&/^[A-Za-z0-9_-]{6,128}$/.test(secUid)?`https://www.douyin.com/user/${secUid}`:null;
   }
-  function dmPlacement(base, capsule, player, chat, obstacles, panelOpen) {
-    if (!chat) return base;
-    const inside=(x,y,w,h)=>x>=player.left&&y>=player.top&&x+w<=Math.min(player.left+player.width,chat.left)&&y+h<=player.top+player.height;
-    const free=(x,y,w,h)=>!obstacles.some(r=>x<r.left+r.width&&x+w>r.left&&y<r.top+r.height&&y+h>r.top);
-    const {width,height}=base;
-    const slot=capsule&&{left:capsule.left+(capsule.width-width)/2,top:capsule.top-height-12};
-    const p=[slot,base].find(r=>r&&inside(r.left,r.top,width,height)&&free(r.left,r.top,width,height));
-    return {...base,...(p&&{left:p.left,top:p.top}),blocked:!p,
-      closePanel:panelOpen&&(!p||!inside(base.panelLeft,base.panelTop,base.panelWidth,base.panelMaxHeight))};
-  }
-  function senderPosition(anchor, viewport, panelHeight, obstacles=[]) {
+  function senderPosition(anchor, viewport, panelHeight, obstacles=[], fixed=null) {
     const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
     const native = anchor?.radius != null;
     const width = Math.min(native ? anchor.width : 44, viewport.width-24);
     const height = Math.min(native ? anchor.height : 44, viewport.height-24);
     const radius = native ? anchor.radius : 11;
-    let left = anchor ? clamp(anchor.left + (anchor.width - width) / 2, 0, viewport.width - width)
+    const reference=fixed?.reference||anchor;
+    const leftEdge=fixed?.left??0,rightEdge=fixed?.right??viewport.width;
+    const topEdge=fixed?.top??0,bottomEdge=fixed?.bottom??viewport.height;
+    let left = fixed ? reference.left+(reference.width-width)/2
+      : anchor ? clamp(anchor.left + (anchor.width - width) / 2, 0, viewport.width - width)
       : clamp(viewport.width - width - 20, 12, viewport.width - width - 12);
-    let top = anchor ? anchor.top - height - 12 : 150;
-    if (anchor && top < 12) {
+    let top = reference ? reference.top - height - 12 : 150;
+    if (!fixed && anchor && top < 12) {
       const before = anchor.left - width - 12, after = anchor.left + anchor.width + 12;
       top = anchor.top;
       if (before >= 0) left = before;
       else if (after + width <= viewport.width) left = after;
       else top += (anchor.height ?? 48) + 12;
     }
-    top = clamp(top, 12, viewport.height - height - 12);
+    if(!fixed)top=clamp(top,12,viewport.height-height-12);
     const occupied=anchor?.height?[anchor,...obstacles]:obstacles;
     const free=(x,y)=>!occupied.some(r=>x<r.left+r.width&&x+width>r.left&&y<r.top+r.height&&y+height>r.top);
-    let blocked=false;
-    if(!free(left,top)){
+    let blocked=Boolean(fixed&&(width<=0||height<=0||left<leftEdge||left+width>rightEdge||
+      top<Math.max(topEdge,12)||top+height>Math.min(bottomEdge,viewport.height-12)||!free(left,top)));
+    if(!fixed&&!free(left,top)){
       const maxX=viewport.width-width-12,maxY=viewport.height-height-12;
       const find=(gap)=>{
         const xs=new Set([left,12,maxX]),ys=new Set([top,12,maxY]);
@@ -129,26 +124,30 @@
         }
         return best;
       };
-      // A pill above the AI button can occupy the entire usual slot.
+      // Controls without a native AI anchor still use the legacy collision fallback.
       const next=find(12)||find(0);
       if(next)[left,top]=next;
       else blocked=true;
     }
-    let panelWidth = Math.min(304, viewport.width - 24);
-    const spaceLeft = left - 24, spaceRight = viewport.width - left - width - 24;
-    const onLeft = spaceLeft >= panelWidth || spaceLeft >= spaceRight;
-    let panelLeft, panelTop, panelMaxHeight = viewport.height - 24;
+    let panelWidth=Math.max(0,Math.min(304,rightEdge-leftEdge-24));
+    const spaceLeft=left-leftEdge-24,spaceRight=rightEdge-left-width-24;
+    const onLeft=spaceLeft>=panelWidth||spaceLeft>=spaceRight;
+    let panelLeft,panelTop,panelMaxHeight=Math.max(0,bottomEdge-topEdge-24);
     if (Math.max(spaceLeft, spaceRight) >= 210) {
       panelWidth = Math.min(panelWidth, onLeft ? spaceLeft : spaceRight);
       panelLeft = onLeft ? left - panelWidth - 12 : left + width + 12;
-      panelTop = clamp(top, 12, viewport.height - Math.min(panelHeight, panelMaxHeight) - 12);
+      panelTop=clamp(top,topEdge+12,bottomEdge-Math.min(panelHeight,panelMaxHeight)-12);
     } else {
-      const spaceAbove = top - 24, spaceBelow = viewport.height - top - height - 24;
-      panelMaxHeight = Math.max(0, spaceAbove, spaceBelow);
-      panelLeft = clamp(left + (width - panelWidth) / 2, 12, viewport.width - panelWidth - 12);
+      const spaceAbove=top-topEdge-24,spaceBelow=bottomEdge-top-height-24;
+      panelMaxHeight=Math.max(0,spaceAbove,spaceBelow);
+      panelLeft=clamp(left+(width-panelWidth)/2,leftEdge+12,rightEdge-panelWidth-12);
       panelTop = spaceAbove > spaceBelow ? top - 12 - Math.min(panelHeight, panelMaxHeight) : top + height + 12;
     }
-    return {left, top, width, height, radius, panelWidth, panelLeft, panelTop, panelMaxHeight, blocked};
+    const panelBottom=panelTop+Math.min(panelHeight,panelMaxHeight);
+    const overRail=fixed&&[reference,anchor,...(fixed.drawers||[])].some(r=>panelLeft<r.left+r.width&&panelLeft+panelWidth>r.left&&
+      panelTop<r.top+r.height&&panelBottom>r.top);
+    const closePanel=Boolean(fixed&&panelHeight>0&&(blocked||overRail||panelWidth<210||panelMaxHeight<=0));
+    return {left,top,width,height,radius,panelWidth,panelLeft,panelTop,panelMaxHeight,blocked,closePanel};
   }
   function subscriptionState(authors,url) { const author=authors.find(a=>resolveTargets(a.url).author===url)||null;return {author,enabled:Boolean(author?.enabled),frequency:({4320:'three_days',10080:'weekly',43200:'monthly',129600:'quarterly',525600:'yearly'}[author?.interval_minutes]||'quarterly')}; }
   function pageProfileCount(doc, page, author) {
@@ -239,7 +238,7 @@
       }
     }catch{}
   }
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { resolveTargets, normalizeServer, togglePanel, defaultKind, senderPosition, dmPlacement, pageTargets, reactAuthor, subscriptionState, pageProfileCount, commentTemplate, commentURL, commentCaptcha, commentHeaders, commentPayload, installCommentHooks }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { resolveTargets, normalizeServer, togglePanel, defaultKind, senderPosition, pageTargets, reactAuthor, subscriptionState, pageProfileCount, commentTemplate, commentURL, commentCaptcha, commentHeaders, commentPayload, installCommentHooks }; return; }
   const commentHash=/^#library-comments=([a-f0-9]{32})(?:&library-comment-batch=([a-f0-9]{32}))?$/.exec(location.hash||''),accountHash=/^#library-comment-account=([A-Za-z0-9_-]{43})$/.exec(location.hash||'');
   if(commentHash||accountHash)try{history.replaceState(history.state,'',location.pathname+location.search);}catch{}
   const commentTemplates=new Map(),pageWindow=typeof unsafeWindow==='undefined'?globalThis:unsafeWindow,commentHooks={};let templateIdentity='',templateCheck=null,commentEpoch=null;
@@ -338,7 +337,7 @@ button,input,select{font:inherit;color:inherit}button,a,input,select,summary{out
   const preference=node('select');for(const [value,text] of [['detail','突出当前作品'],['author','突出博主更新']]){const option=node('option','',text);option.value=value;preference.append(option);}preference.value=defaultKind(GM_getValue('library_default_kind','author'));
   function field(text,control){const label=node('label','',text);label.append(control);form.append(label);}
   field('网站地址',serverInput);field('Sender 令牌',tokenInput);field('默认下载操作',preference);const save=node('button','','保存设置');save.type='submit';form.append(save);settings.append(summary,form);
-  const footer=node('div','footer');footer.append(node('small','','助手 1.13.12'),node('span','','下载后在媒体库查看进度'));
+  const footer=node('div','footer');footer.append(node('small','','助手 1.13.13'),node('span','','下载后在媒体库查看进度'));
   panel.append(header,downloads,status,commentStatus,historyStatus,settings,footer);shadow.append(style,panel,toggle);document.body.append(host);
   let targets={detail:null,author:null},anchor=null,hadRail=false,authors=null,generation=0,viewRevision=0,busy=false,settingsOverride=false,currentName='';
   const recent=new Set(),feedback=new Map();
@@ -672,35 +671,15 @@ button,input,select{font:inherit;color:inherit}button,a,input,select,summary{out
       setAuthorList(values,revision);paint();
     }).catch(()=>{}).finally(()=>{if(iconLoading?.job===job)iconLoading=null;});
   }
-  let dmScope=null;
+  let railScope=null;
   function position(){
     if(document.visibilityState==='hidden'||host.hidden)return;
     const obstacles=railObstacles(anchor);
     const bounds={width:innerWidth,height:innerHeight};
-    const base=senderPosition(anchor,bounds,panel.hidden?0:panel.offsetHeight,obstacles);
-    let p=base;
-    if(dmScope&&anchor&&!settings.open){
-      const player=dmScope.getBoundingClientRect();
-      const shell=dmScope.closest('[role="dialog"]');
-      const chats=[...(shell?.querySelectorAll('[aria-label="私信"],[aria-label="聊天"],[aria-label="消息"]')||[])].filter(el=>{
-        if(dmScope.contains(el)||!visibleRail(el))return false;
-        const r=el.getBoundingClientRect();
-        return r.left>player.left+player.width/2&&r.width>=180&&r.height>=160&&r.top<player.bottom&&r.bottom>player.top;
-      });
-      if(chats.length===1){
-        const capsules=[];
-        for(const el of dmScope.querySelectorAll(railNav)){
-          const box=el.parentElement;
-          if(!box||!dmScope.contains(box)||!visibleRail(box))continue;
-          const r=box.getBoundingClientRect();
-          if(r.height<=r.width*1.25||r.width>80||r.height>160||r.bottom>anchor.top+1||Math.abs(r.left+r.width/2-anchor.left-anchor.width/2)>40)continue;
-          const labels=[...box.querySelectorAll(railNav)].map(n=>(n.getAttribute('aria-label')||'')+' '+(n.getAttribute('title')||''));
-          if(labels.some(x=>x.includes('上一'))&&labels.some(x=>x.includes('下一'))&&!capsules.includes(box))capsules.push(box);
-        }
-        p=dmPlacement(base,capsules.length===1?capsules[0].getBoundingClientRect():null,player,chats[0].getBoundingClientRect(),obstacles,!panel.hidden);
-        if(p.closePanel)togglePanel(panel,toggle);
-      }
-    }
+    const fixed=railScope&&anchor?.radius!=null?videoRailPlacement(railScope,anchor):null;
+    const panelHeight=panel.hidden?0:panel.offsetHeight;
+    const p=senderPosition(anchor,bounds,panelHeight,obstacles,fixed);
+    if(p.closePanel&&!settings.open&&!panel.hidden)togglePanel(panel,toggle);
     host.style.left=p.left+'px';host.style.top=p.top+'px';host.style.width=p.width+'px';host.style.height=p.height+'px';
     toggle.style.visibility=p.blocked?'hidden':'';
     toggle.style.borderRadius=anchor?.skin?.borderRadius||p.radius+'px';
@@ -724,6 +703,63 @@ button,input,select{font:inherit;color:inherit}button,a,input,select,summary{out
   const railAI=railPlayerAI+',[data-e2e*="ai-assistant" i],[aria-label^="AI" i],[aria-label^="抖音AI" i],[aria-label^="抖音 AI" i],[title^="AI" i],[title^="抖音AI" i],[title^="抖音 AI" i]';
   const railNav='[aria-label*="上一"],[aria-label*="下一"],[title*="上一个"],[title*="下一个"]';
   const railControls='button,a[href],[role="button"],[tabindex]:not([tabindex="-1"]),[data-e2e="video-avatar"],[data-e2e^="video-player-"],.ai-douyin-entry,'+railNav;
+  function videoRailPlacement(scope, anchor){
+    const player=scope.getBoundingClientRect();
+    const center=r=>r.left+r.width/2;
+    const shell=scope.closest?.('[role="dialog"]')||scope.parentElement;
+    const pills=new Map();
+    const find=root=>{
+      const seen=new Set();
+      for(const node of root.querySelectorAll(railNav+',svg')){
+        const item=node.getBoundingClientRect?.();
+        if(!item||item.bottom>anchor.top+1||Math.abs(center(item)-center(anchor))>24)continue;
+        for(let el=node.parentElement;el&&el!==root&&!seen.has(el);el=el.parentElement){
+          seen.add(el);
+          const r=el.getBoundingClientRect?.();
+          if(!r||r.width>80||r.height>160)break;
+          if(r.height<r.width*1.35||r.bottom>anchor.top+1||anchor.top-r.bottom>Math.max(24,anchor.height)||
+            Math.abs(center(r)-center(anchor))>24||r.left<player.left-1||r.left+r.width>player.left+player.width+1)continue;
+          const css=visibleRailStyle(el);
+          if(!css||!inViewport(r))continue;
+          const buttons=[...(el.querySelectorAll?.(railNav)||[])].filter(visibleRail);
+          const label=n=>[n.getAttribute('aria-label'),n.getAttribute('title')].join(' ');
+          const up=buttons.find(n=>label(n).includes('上一')),down=buttons.find(n=>label(n).includes('下一'));
+          let pair=up&&down&&up!==down&&up.getBoundingClientRect().top<down.getBoundingClientRect().top;
+          if(!buttons.length&&parseFloat(css.borderRadius)>=Math.min(14,r.width*.35)){
+            // Some players expose only two unlabeled SVG chevrons in the rounded capsule.
+            const icons=[...(el.querySelectorAll?.('svg')||[])].filter(visibleRail).map(n=>n.getBoundingClientRect());
+            pair=icons.length===2&&icons.every(i=>Math.abs(center(i)-center(r))<=r.width*.25)&&
+              Math.abs(icons[0].top-icons[1].top)>=r.height*.3;
+          }
+          if(pair){pills.set(el,r);break;}
+        }
+      }
+    };
+    find(scope);
+    if(!pills.size&&shell&&shell!==scope&&shell!==document.body&&shell!==document.documentElement)find(shell);
+    const reference=[...pills.values()].sort((a,b)=>b.bottom-a.bottom||Math.abs(center(a)-center(anchor))-Math.abs(center(b)-center(anchor)))[0]||anchor;
+    const playerRight=Math.min(innerWidth,player.left+player.width);
+    const slotLeft=center(reference)-Math.min(anchor.width,innerWidth-24)/2;
+    const slotBottom=reference.top-12,slotTop=slotBottom-Math.min(anchor.height,innerHeight-24);
+    let right=playerRight;
+    const drawers=[];
+    const neighbors=new Set([scope,scope.parentElement,shell].flatMap(parent=>Array.from(parent?.children||[])));
+    for(const el of neighbors){
+      if(el===scope||el.contains?.(scope)||el.contains?.(anchor.element)||el.matches?.('video,canvas'))continue;
+      const r=el.getBoundingClientRect?.();
+      if(!r||r.width<120||r.height<140||r.left>=playerRight)continue;
+      const paneRight=r.left+r.width,paneBottom=r.top+r.height;
+      const dock=el.matches?.('aside,[role="complementary"],[role="dialog"]');
+      const backdrop=r.left<=player.left+1&&r.top<=player.top+1&&paneRight>=playerRight-1&&paneBottom>=player.top+player.height-1;
+      if((!dock&&(backdrop||paneRight<playerRight-1))||paneRight<=Math.min(slotLeft,anchor.left))continue;
+      if(!visible(el))continue;
+      const style=visibleRailStyle(el);
+      if(!style||style.pointerEvents==='none')continue;
+      drawers.push(r);
+      if(r.top<slotBottom&&paneBottom>slotTop)right=Math.min(right,r.left);
+    }
+    return {reference,drawers,left:Math.max(0,player.left),right,top:Math.max(0,player.top),bottom:Math.min(innerHeight,player.top+player.height)};
+  }
   const colorSurface=value=>Boolean(value&&!/^(?:transparent|rgba\([^)]*,\s*0(?:\.0+)?\s*\))$/i.test(value));
   function railSkin(el,css,rect){
     let surface=css;
@@ -795,7 +831,7 @@ button,input,select{font:inherit;color:inherit}button,a,input,select,summary{out
       const explicit=Boolean(el.matches?.(railPlayerAI));
       if(!(radius>=0&&radius<short/2)||native&&(native.explicit&&!explicit||native.explicit===explicit&&native.top<=r.top))continue;
       const size=(value,actual)=>css.boxSizing==='border-box'&&Math.abs(parseFloat(value)-actual)<.01?parseFloat(value):actual;
-      native={left:r.left,top:r.top,width:size(css.width,r.width),height:size(css.height,r.height),radius,skin:railSkin(el,css,r),explicit,column,marker};
+      native={left:r.left,top:r.top,width:size(css.width,r.width),height:size(css.height,r.height),radius,skin:railSkin(el,css,r),explicit,column,marker,scope,element:el};
     }
     return native||(base&&{left:base.left,width:base.width,top:railTop,column,marker});
   }
@@ -854,7 +890,7 @@ button,input,select{font:inherit;color:inherit}button,a,input,select,summary{out
         if(info)anchor=info.getBoundingClientRect();
       }
     }
-    dmScope=page.detail?.includes('/video/')?scope:null;
+    railScope=!page.detail?.includes('/note/')&&anchor?.scope===scope?scope:null;
     if(scope!==observedScope){layoutObserver.disconnect();if(scope)layoutObserver.observe(scope);observedScope=scope;}
     recordBrowse(scope);flushBrowse();
     paint();position();

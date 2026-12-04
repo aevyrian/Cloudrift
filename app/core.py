@@ -38,6 +38,12 @@ class CommentBlocked(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class AuthorParseIssue:
+    message: str
+    work_id: str | None
+
+
 def _comment_id(value, empty=False):
     if empty and (value is None or value == '' or value == '0' or type(value) is int and value == 0):
         return ''
@@ -992,11 +998,15 @@ class Core:
                 result.append(response.data)
         unique = {}
         for item in result:
-            work_id = str(item.get("id", "")) if isinstance(item, dict) else ""
-            if not re.fullmatch(r"\d{19}", work_id) or item.get("type") not in {"视频", "图集", "实况"}:
+            work_id = item.get("id") if isinstance(item, dict) else None
+            if type(work_id) is int:
+                work_id = str(work_id)
+            if not isinstance(work_id, str) or not re.fullmatch(r"[0-9]{19}", work_id):
+                work_id = None
+            if work_id is None or item.get("type") not in ("视频", "图集", "实况"):
                 if kind != "author":
                     raise RuntimeError("解析结果缺少有效作品标识，或作品类型暂不支持")
-                self.parse_issues.append("有作品缺少有效标识，或类型暂不支持")
+                self.parse_issues.append(AuthorParseIssue("有作品缺少有效标识，或类型暂不支持", work_id))
                 continue
             if not item.get("downloads"):
                 if kind != "author":
