@@ -55,7 +55,7 @@ export function AboutHelp() {
   return <div className="pc-stack">
     <ul className="pc-clean-list pc-stack pc-tight" role="list">
       <li>播放：在「视频库」查找已入库的作品，或在「刷视频」连续浏览。</li>
-      <li>下载：从「任务」进入工作台，在「下载队列」提交作品链接、查看进度和结果。</li>
+      <li>下载：从「下载」进入下载队列，提交作品链接、查看进度和结果。</li>
       <li>订阅：在「订阅」管理博主和检查频率，也可手动检查更新。</li>
     </ul>
     <a className="btn pc-fit pc-about-link" href={routeHref(section('settings', { group: 'security', item: 'sender_install' }))}>安装或更新浏览器助手</a>
@@ -64,6 +64,7 @@ export function AboutHelp() {
 
 export function AboutChanges() {
   return <ul className="pc-clean-list pc-stack pc-about-changes" role="list">
+    <li><strong>CR-5</strong><span>网页预览。手机原生吸附切条、五栏导航和三列封面墙，桌面宽剧场配可折叠详情，下载按状态分段。Sender 与发布版本未变。</span></li>
     <li><strong>CR-4</strong><span>统一视频库、订阅、任务和设置的浅色与深色外观。窄屏保留主导航，设置按类别分组，原有播放与管理入口不变。</span></li>
     <li><strong>CR-3</strong><span>订阅新作品保持卡片比例，已入库视频可尝试使用本地预览补封面。新旧列表不能衔接时保留已翻页的内容，并提示刷新。设置增加版本说明、快速用法和原有助手更新入口的指引。</span></li>
     <li><strong>CR-2</strong><span>提交下载、检查博主更新或重试后，可从回执打开对应任务。暂停时不提示会自动补跑。</span></li>

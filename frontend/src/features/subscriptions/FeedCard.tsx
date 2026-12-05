@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ApiClient } from '../../core/api/client.ts';
 import type { MediaUrlManager } from '../../core/media/media.ts';
 import { Icon } from '../../ui/index.ts';
@@ -13,6 +13,7 @@ export function FeedCard({ work, api, manager, generation, active, root, play }:
   active: boolean; root: Element | null; play(): void;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const description = useId();
   const target = coverTarget(work, api.origin);
   const video = videoPreviewPath(work);
   const near = useNearViewport(ref, root, active && Boolean(target || video), '0px');
@@ -37,13 +38,17 @@ export function FeedCard({ work, api, manager, generation, active, root, play }:
     };
   }, [api, near, preview, generation]);
 
-  return <button type="button" className="pc-feed-card" data-work-id={work.work_id} onClick={play}>
+  const frameUrl = near && frame && frame.path === preview && frame.generation === generation ? frame.url : undefined;
+  return <button type="button" className="pc-feed-card" data-work-id={work.work_id} data-focus-key="play"
+    aria-label={work.title || '未命名作品'} aria-describedby={description} title={work.title || '未命名作品'} onClick={play}>
     <span className="pc-cover" ref={ref}>
       {image ? <img src={image} loading="lazy" decoding="async" alt="" onError={() => markBroken(image)} />
-        : (near && frame && frame.path === preview && frame.generation === generation) ? <img src={frame.url} decoding="async" alt="" />
+        : frameUrl ? <img src={frameUrl} decoding="async" alt="" />
         : <><Icon name={work.image_count ? 'grid' : 'play'} /><span>{work.image_count ? '图集' : '视频'}</span></>}
+      {(image || frameUrl) && <span className="cr5-cover-tag">{work.image_count ? '图集 · ' + work.image_count : '视频'}</span>}
     </span>
-    <strong>{work.title || '未命名作品'}</strong><span className="muted">{work.author_name || '未署名'}</span>
-    <span className="small muted">入库 {dateLabel(work.ingested_at)}</span>
+    <strong>{work.title || '未命名作品'}</strong>
+    <span className="cr5-card-description" id={description}><span className="muted">{work.author_name || '未署名'}</span>
+      <span className="small muted">入库 {dateLabel(work.ingested_at)}</span></span>
   </button>;
 }

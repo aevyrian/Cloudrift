@@ -48,17 +48,25 @@ test('Vite 新作品通过真实本机 API 翻页、换作者、取消迟到响�
   const fixture = spawn(process.env.CLOUDRIFT_PYTHON || 'python', ['-X', 'utf8', '-m', 'tests.cr3_subscription_fixture'],
     { cwd: repo, stdio: ['pipe', 'pipe', 'inherit'] });
   const stopped = once(fixture, 'close');
-  t.after(async () => { fixture.stdin.end(); await stopped; });
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  t.after(async () => {
+    // Close the Chromium clients before waiting for the ASGI server's keep-alive connections.
+    try { await browser?.close(); }
+    finally {
+      fixture.stdin.end();
+      const [code, signal] = await stopped;
+      assert.equal(code, 0, 'synthetic server must exit cleanly, signal: ' + signal);
+    }
+  });
   const lines = createInterface({ input: fixture.stdout });
   const [port] = await Promise.race([once(lines, 'line'), stopped.then(([code]) => {
     throw new Error('Synthetic API exited before listening: ' + code);
   })]);
   assert.match(port, /^\d+$/);
   const origin = 'http://127.0.0.1:' + port;
-  const browser = await chromium.launch(process.env.CLOUDRIFT_CHROMIUM
+  browser = await chromium.launch(process.env.CLOUDRIFT_CHROMIUM
     ? { executablePath: process.env.CLOUDRIFT_CHROMIUM, args: ['--disable-background-networking'] }
     : { channel: 'chrome', args: ['--disable-background-networking'] });
-  t.after(() => browser.close());
   t.diagnostic('headless Chromium ' + browser.version() + ', loopback FastAPI, Vite dist');
   for (const width of [390, 1360]) {
     const page = await browser.newPage({ viewport: { width, height: 840 } });
@@ -79,6 +87,10 @@ test('Vite 新作品通过真实本机 API 翻页、换作者、取消迟到响�
       }, { length, first }, { timeout: 5000 });
       const more = page.getByRole('button', { name: '加载更多作品', exact: true });
       const filter = page.getByLabel('筛选已确认作者', { exact: true });
+      const pickAuthor = async (key: string) => {
+        await page.getByRole('button', { name: /^筛选 ·/ }).click();
+        await filter.selectOption(key);
+      };
       await page.clock.install();
       await page.goto(origin + '/ui/#/subscriptions');
       await page.getByLabel('管理员密钥', { exact: true }).fill(['LocalFix', 'CrThree', '!29Q'].join(''));
@@ -94,7 +106,7 @@ test('Vite 新作品通过真实本机 API 翻页、换作者、取消迟到响�
       await assertMediaWell(page, 1, '/api/media/', [16384, 96]);
       assert.equal(await more.count(), 0);
 
-      await filter.selectOption(authorA);
+      await pickAuthor(authorA);
       await waitRows(30, id(31));
       let release!: () => void;
       let received!: () => void;
@@ -117,7 +129,7 @@ test('Vite 新作品通过真实本机 API 翻页、换作者、取消迟到响�
       try {
         await more.click();
         await responseHeld;
-        await filter.selectOption(authorB);
+        await pickAuthor(authorB);
         await requestFinished;
         await oldPageCancelled;
         await waitRows(1, id(32));
@@ -129,7 +141,7 @@ test('Vite 新作品通过真实本机 API 翻页、换作者、取消迟到响�
       assert.equal(await more.count(), 0);
 
       const [reset] = await Promise.all([
-        page.waitForResponse(r => pathWith(r.url())), filter.selectOption(''),
+        page.waitForResponse(r => pathWith(r.url())), pickAuthor(''),
       ]);
       assert.equal(new URL(reset.url()).searchParams.get('limit'), '30');
       await waitRows(30, id(32));

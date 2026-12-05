@@ -9,7 +9,7 @@ import type { FeatureContext, TaskSummary } from '../features/contracts.ts';
 
 const icons: Record<Route['name'], IconName> = {
   feed: 'play', library: 'grid', history: 'clock', favorites: 'heart', subscriptions: 'people',
-  workbench: 'queue', settings: 'gear', author: 'people', player: 'play',
+  workbench: 'download', settings: 'gear', author: 'people', player: 'play',
 };
 export const routeIcon = (route: Route) => icons[route.name];
 
@@ -53,10 +53,18 @@ export function Sidebar({ active }: { readonly active: Route['name'] }) {
   return <aside className="sidebar">
     <a className="brand" href={routeHref(section('feed'))} aria-label="Cloudrift 刷视频"
       onClick={event => follow(event, () => context.navigate(section('feed')))}><BrandMark />Cloudrift</a>
-    <nav className="nav-list" aria-label="主导航">
+    <nav className="nav-list cr5-desktop-nav" aria-label="主导航">
       <span className="nav-caption" aria-hidden="true">浏览</span>
       {primaryRoutes.map(name => <a className="nav-btn" key={name} href={routeHref(section(name))} aria-current={name === active ? 'page' : undefined}
         onClick={event => follow(event, () => context.navigate(section(name)))}><Icon name={icons[name]} /><span>{routeLabels[name]}</span></a>)}
+    </nav>
+    <nav className="nav-list cr5-mobile-nav" aria-label="主导航">
+      {([['feed', '刷视频'], ['subscriptions', '订阅'], ['library', '库'], ['workbench', '下载'], ['settings', '设置']] as const)
+        .map(([name, label]) => <a className="nav-btn" key={name} href={routeHref(section(name))}
+          aria-current={name === active || (name === 'library' && (active === 'history' || active === 'favorites' || active === 'author')) ? 'page' : undefined}
+          onClick={event => follow(event, () => context.navigate(section(name)))}>
+          <Icon name={icons[name]} /><span>{label}</span>{name === 'workbench' && <TaskBadge tasks={tasks} />}
+        </a>)}
     </nav>
     <nav className="nav-foot" aria-label="工具">
       <span className="nav-caption" aria-hidden="true">工具</span>
@@ -80,7 +88,7 @@ export interface PageHeaderProps {
 }
 export function PageHeader({ title, children, back, mediaStage }: PageHeaderProps) {
   const { context, route, tasks } = useTools();
-  return <header className={mediaStage ? 'stage-top stage-top--feed' : 'bar'}>
+  return <header className={mediaStage ? 'stage-top stage-top--feed' : 'bar' + (route.name === 'subscriptions' ? ' cr5-subscription-header' : '')}>
     {back && <IconButton label="返回" icon="back" onClick={() => context.back()} />}
     {!mediaStage && <h1 className="ell">{title ?? routeLabels[route.name]}</h1>}
     {children}

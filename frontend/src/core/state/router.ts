@@ -1,4 +1,4 @@
-import { parseHash, routeHref, section } from './routes.ts';
+import { parseHash, routeHref, section, toAuthorIdentity } from './routes.ts';
 import type { LocalWorkId, PageRoute, PlayerRoute, Route } from './routes.ts';
 import type { ReturnAnchor } from './returnAnchor.ts';
 
@@ -39,7 +39,11 @@ export function createRouter(browser: Window) {
   let serial = 0;
   const direct = (): RouterState => {
     const route = parseHash(browser.location.hash);
-    return { route, depth: 0, player: route.name === 'player' ? { route, entry: 'direct' } : undefined };
+    if (route.name !== 'player') return { route, depth: 0 };
+    const author = route.query.author_key && toAuthorIdentity(route.query.author_key);
+    const source = route.query.from === 'subscriptions'
+      ? { route: section('subscriptions', author ? { author_key: author } : {}) } : undefined;
+    return { route, depth: 0, player: { route, entry: 'direct', source } };
   };
   let state = direct();
   const locationKey = () => String(scope) + '|' + browser.location.hash + '|' + (browser.history.state?.cloudriftUi?.id ?? '');
@@ -102,7 +106,10 @@ export function createRouter(browser: Window) {
       set({ route, depth, player }, replace);
     },
     openPlayer(id: LocalWorkId, source?: PlayerSource) {
-      const route: PlayerRoute = { name: 'player', workId: id, query: {} };
+      const author = source?.route.query.author_key;
+      const query = source?.route.name === 'subscriptions'
+        ? { from: 'subscriptions', ...(author ? { author_key: author } : {}) } : {};
+      const route: PlayerRoute = { name: 'player', workId: id, query };
       const base = state.route.name === 'player' ? state.player?.source : { route: state.route };
       set({
         route,

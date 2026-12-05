@@ -856,6 +856,22 @@
               }
             ],
             "title": "Status"
+          },
+          "status_group": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ongoing",
+                  "completed",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Group"
           }
         },
         "title": "TaskBatchFilter",
@@ -7980,6 +7996,27 @@
                 }
               ],
               "title": "Since Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status_group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ongoing",
+                    "completed",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status Group"
             }
           }
         ],

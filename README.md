@@ -16,25 +16,39 @@ English · [简体中文](README.zh-CN.md)
 
 Real downloads depend on Douyin access, the work's permissions, and platform changes. Saved comments are local snapshots, not a live mirror.
 
-## Screenshots
+## CR-5 web preview
 
-These are captures of the CR-4 web preview with synthetic demo data. They don't show a live Douyin account or a native Apple app.
+On a phone, swipe through the feed and use the five-tab navigation and three-column cover wall. On desktop, the wide theater has a collapsible details panel. Downloads are grouped by status, and receipts still open the exact task. The in-page player is distinct from browser fullscreen.
 
-**Desktop library · light theme · 1440 px**
+These captures show synthetic works and tasks at 390 px on mobile and 1440 px on desktop. CR-5 is a source preview, not a published image or release.
 
-![Cloudrift desktop library in light mode](docs/screenshots/cr4-desktop-library.png)
+**Mobile feed (dark)**
 
-**Mobile subscriptions · dark theme · 390 px**
+![Mobile feed (dark)](docs/screenshots/cr5-mobile-feed.png)
 
-![Cloudrift mobile subscriptions in dark mode](docs/screenshots/cr4-mobile-subscriptions.png)
+**Mobile subscription wall (dark)**
+
+![Mobile subscription wall (dark)](docs/screenshots/cr5-mobile-gallery.png)
+
+**Mobile downloads (dark)**
+
+![Mobile downloads (dark)](docs/screenshots/cr5-mobile-downloads.png)
+
+**Desktop theater and details (light)**
+
+![Desktop theater and details (light)](docs/screenshots/cr5-desktop-theater.png)
+
+**Desktop library (light)**
+
+![Desktop library (light)](docs/screenshots/cr5-desktop-gallery.png)
 
 ## Quick start
 
-Run the commands from the root of a fresh checkout or an extracted source tree. In both cases, open `http://localhost:8090` and create an administrator key at first launch. To queue a download, configure your own Douyin session in Settings if needed, then paste a share link in **Tasks → Download Queue**. Finished works appear in the library.
+Run the commands from the root of a fresh checkout or an extracted source tree. In both cases, open `http://localhost:8090` and create an administrator key at first launch. To queue a download, configure your own Douyin session in Settings if needed, then paste a share link in **Downloads → Download Queue**. Finished works appear in the library.
 
 ### Docker Compose
 
-Use Docker with Compose v2 and a Linux amd64 runtime. The first uncached build needs internet access for the base images and dependencies. Build this checkout from source. The historical v1.3.6 image is not the CR-4 preview.
+Use Docker with Compose v2 and a Linux amd64 runtime. The first uncached build needs internet access for the base images and dependencies. Build this checkout from source. The historical v1.3.6 image is not the CR-5 preview.
 
 ```sh
 test -e .env || cp .env.example .env

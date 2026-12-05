@@ -180,7 +180,7 @@ test('production subscription cover cards on Chromium', { timeout: 90000 }, asyn
         });
         console.log(JSON.stringify({ viewport, geometry: [0, 1, 6, 7].map(i => measurements[i]) }));
         for (const { card: bounds, well, image, fit, position, offsetParent, clip, visibleNeighbor } of measurements) {
-          assert.ok(well.x >= bounds.x - 1 && well.right <= bounds.right + 1 && well.bottom < bounds.bottom);
+          assert.ok(well.x >= bounds.x - 1 && well.right <= bounds.right + 1 && well.bottom <= bounds.bottom + 1 && well.y >= bounds.y - 1);
           assert.ok(well.x >= 0 && well.right <= viewport.width);
           assert.ok(Math.abs(well.h - well.w * 4 / 3) <= 1);
           assert.equal(visibleNeighbor, true);
@@ -228,7 +228,7 @@ test('production subscription cover cards on Chromium', { timeout: 90000 }, asyn
       assert.deepEqual(await page.evaluate(() => window.violations), []);
       assert.deepEqual(errors, []);
       await card(2).evaluate(el => el.click());
-      await page.waitForURL('**/#/work/' + id(2));
+      await page.waitForURL('**/#/work/' + id(2) + '?from=subscriptions');
       console.log('offline local WebM decoded to cover, missing/bad assets settled without repeated requests');
     } catch (error) {
       console.log(JSON.stringify({ requests, errors, csp: await page.evaluate(() => window.violations) }));
@@ -311,12 +311,18 @@ test('production subscription cover cards on Chromium', { timeout: 90000 }, asyn
   });
 
   await t.test('leaving and unmounting a stalled card frees the decoder before its deadline', async () => {
-    feedRows = [videoOnly(2), ...rows.filter((_, i) => i !== 2 && i !== 5)
-      .map(row => ({ ...row, cover: null, video_preview_url: null })), videoOnly(5)];
+    const fillers = rows.filter((_, i) => i !== 2 && i !== 5)
+      .map(row => ({ ...row, cover: null, video_preview_url: null }));
+    // The compact three-column layout needs more rows to move the first decoder fully offscreen.
+    feedRows = [videoOnly(2), ...fillers, ...fillers.map((row, i) => ({ ...row, work_id: id(30 + i) })), videoOnly(5)];
     const { page, requests, card } = await open({ width: 390, height: 720 }, holdEncoder);
     try {
       await page.waitForFunction(() => Boolean(window.releaseCover));
       await card(5).scrollIntoViewIfNeeded();
+      await card(2).evaluate(el => {
+        if (el.getBoundingClientRect().bottom > el.closest('.view-scroll').getBoundingClientRect().top)
+          throw new Error('Decoder test card must be outside the scroll viewport.');
+      });
       await card(5).locator('img[src^="blob:"]').waitFor({ timeout: 3000 });
       await assertAbandoned(page, card);
       const second = await card(5).locator('img').getAttribute('src');

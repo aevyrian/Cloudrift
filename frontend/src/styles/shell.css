@@ -101,3 +101,16 @@
   .auth-form .field, .auth-form .btn, .auth-password-toggle { min-height: 44px; }
 }
 
+
+/* CR-5: a five-destination bottom bar; desktop retains its sidebar. */
+.nav-list.cr5-mobile-nav { display: none; }
+@media (max-width: 768px) {
+  .nav-list.cr5-desktop-nav { display: none; }
+  .nav-list.cr5-mobile-nav { display: grid; }
+  .cr5-mobile-nav .nav-btn { position: relative; flex-wrap: nowrap; }
+  .cr5-mobile-nav .badges { position: absolute; inset: 0 1px auto auto; }
+  .cr5-mobile-nav .badge { min-width: 14px; min-height: 14px; padding: 0 2px; }
+  .cr5-mobile-nav .task-warnings { position: absolute; top: 0; left: 0; }
+  .cr5-mobile-nav .task-warnings .badge { font-size: 9px; }
+  .cr5-subscription-header, .bar .bar-mobile[aria-label="设置"] { display: none; }
+}

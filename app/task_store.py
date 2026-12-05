@@ -9,6 +9,11 @@ from dataclasses import dataclass
 
 
 TASK_BATCH_LIMIT = 1000
+DOWNLOAD_STATUS_GROUPS = {
+    'ongoing': "t.status IN ('queued','parsing','downloading','paused','rate_limited','awaiting_confirmation')",
+    'completed': "t.status IN ('completed','no_update')",
+    'failed': "t.status IN ('failed','interrupted')",
+}
 TERMINAL = "status IN ('completed','no_update','failed','interrupted','cancelled')"
 GLOBAL_ELIGIBILITY = {
     'pause': "status IN ('queued','parsing','downloading')",
@@ -30,6 +35,7 @@ class TaskFilter:
     kind: str | None = None
     author_id: str | None = None
     q: str | None = None
+    status_group: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, 'q', (self.q or '').strip() or None)
@@ -48,6 +54,10 @@ class TaskFilter:
             if self.bucket not in TASK_BUCKETS:
                 raise ValueError('任务分组无效')
             clauses.append(f'({TASK_BUCKETS[self.bucket]})')
+        if self.status_group is not None:
+            if self.status_group not in DOWNLOAD_STATUS_GROUPS:
+                raise ValueError('下载状态分组无效')
+            clauses.append(DOWNLOAD_STATUS_GROUPS[self.status_group])
         if self.q:
             params['q'] = self.q
             clauses.append("""(

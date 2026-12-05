@@ -101,10 +101,16 @@ class PackageTests(unittest.TestCase):
                 self.assertIn(b"Evil0ctal", zipped.read("licenses/NOTICE-evil0ctal.txt"))
             self.assertEqual((dist / "douyin-send.user.js").read_bytes(), files["userscripts/douyin-send.user.js"])
 
-    def test_source_zip_whitelists_only_named_cr4_docs_and_screenshots(self):
+    def test_source_zip_whitelists_only_named_preview_docs_and_screenshots(self):
         published = {
             "README.zh-CN.md": b"# Cloudrift\n",
             "docs/VERSIONS.md": b"# Version tree\n",
+            "docs/openapi.json": b"{}\n",
+            "docs/screenshots/cr5-mobile-feed.png": b"CR-5 screenshot 0",
+            "docs/screenshots/cr5-mobile-gallery.png": b"CR-5 screenshot 1",
+            "docs/screenshots/cr5-mobile-downloads.png": b"CR-5 screenshot 2",
+            "docs/screenshots/cr5-desktop-theater.png": b"CR-5 screenshot 3",
+            "docs/screenshots/cr5-desktop-gallery.png": b"CR-5 screenshot 4",
             "docs/screenshots/cr4-desktop-library.png": b"desktop screenshot fixture",
             "docs/screenshots/cr4-mobile-subscriptions.png": b"mobile screenshot fixture",
         }
@@ -113,6 +119,7 @@ class PackageTests(unittest.TestCase):
             "docs/extra.md",
             "docs/screenshots/extra.png",
             "docs/screenshots/cr4-draft.png",
+            "docs/screenshots/cr5-draft.png",
             "docs/screenshots/private/preview.png",
             "docs/screenshots/cr4-mobile-subscriptions.png.bak",
         }

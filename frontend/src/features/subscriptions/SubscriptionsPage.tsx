@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { section, toAuthorIdentity, toLocalWorkId } from '../contracts.ts';
 import type { FeatureContext, PageSlotProps } from '../contracts.ts';
-import { Dialog, EmptyState, Icon } from '../../ui/index.ts';
+import { Dialog, Drawer, EmptyState, Icon, Skeleton } from '../../ui/index.ts';
 import { dateLabel, errorText, useAction } from '../settings/shared.ts';
 import { CommentBatch } from '../comments/CommentBatch.tsx';
 import { TaskReceipt } from '../workbench/TaskReceipt.tsx';
@@ -21,6 +21,7 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
   const management = route.query.tab === 'authors';
   const author = toAuthorIdentity(route.query.author_key ?? '') ?? '';
   const [authors, setAuthors] = useState<Author[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [registered, setRegistered] = useState<Author[]>([]);
   const [authorsError, setAuthorsError] = useState('');
   const [authorLoading, setAuthorLoading] = useState(true);
@@ -137,7 +138,7 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
   }, [api, active, management, author, revision]);
 
   const anchor = props.returnAnchor;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (active && !management && anchor && items.some(row => row.work_id === anchor.localWorkId)) {
       props.restoreAnchor(anchor);
       props.acknowledgeReturnAnchor(anchor);
@@ -152,7 +153,7 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
     if (!id) return;
     const card = props.viewportRef.current?.querySelector<HTMLElement>('[data-work-id="' + id + '"]');
     const backAnchor = card && props.captureAnchor({
-      card, localWorkId: id, queryKey: feedPath(author), filters: author ? { author_key: author } : {}, cursor,
+      card, localWorkId: id, queryKey: feedPath(author), filters: author ? { author_key: author } : {}, cursor, focusKey: 'play',
       nearbyWorkIds: items.slice(Math.max(0, items.indexOf(work) - 1), items.indexOf(work) + 2)
         .map(row => toLocalWorkId(row.work_id)).filter((value): value is NonNullable<typeof value> => value !== undefined && value !== id),
     });
@@ -169,7 +170,7 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
     (!query.trim() || (a.name + ' ' + a.url).toLowerCase().includes(query.trim().toLowerCase()))));
   return <>
     <Header title="订阅" />
-    <section className="pc-page pc-stack">
+    <section className={'pc-page pc-stack cr5-subscription' + (management ? ' cr5-subscription--manage' : '')}>
       <div className="pc-segments pc-segments--subscription" role="group" aria-label="订阅视图">
         <button type="button" className="chip" aria-pressed={!management} onClick={() => select('feed')}>新作品</button>
         <button type="button" className="chip" aria-pressed={management} onClick={() => select('authors')}>博主管理</button>
@@ -191,17 +192,30 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
         {!visible.length && !authorsError && !authorLoading && <EmptyState title={query || starred ? '没有匹配的博主' : '还没有登记博主'} />}
         <CommentBatch context={context} active={active} />
       </> : <>
-        <div className="pc-tools">
-          <select aria-label="筛选已确认作者" className="select" value={author} onChange={e => select('feed', e.target.value)}>
-            <option value="">全部已确认作者</option>
-            {[...trustedAuthors].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
+        <div className="pc-tools cr5-subscription-filter">
+          <button type="button" className="btn ell" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+            筛选 · {(author && trustedAuthors.get(author)) || '全部作者'}
+          </button>
           <button className="btn" type="button" disabled={loading} onClick={() => refresh(n => n + 1)}>刷新</button>
-          {watermarkCursor && <button className="btn" type="button" disabled={watermarkLoading} onClick={() => void loadWatermarks(watermarkCursor)}>加载更多作者筛选项</button>}
         </div>
-        <p className="muted">已从抖音发现并保存的订阅作品，按本站入库时间排列。</p>
+        {filtersOpen && <Drawer title="筛选订阅作品" onClose={() => setFiltersOpen(false)}>
+          <div className="pc-stack">
+            <select aria-label="筛选已确认作者" className="select" value={author} onChange={e => {
+              setFiltersOpen(false); select('feed', e.target.value);
+            }}>
+              <option value="">全部已确认作者</option>
+              {[...trustedAuthors].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+            {watermarkCursor && <button className="btn" type="button" disabled={watermarkLoading} onClick={() => void loadWatermarks(watermarkCursor)}>加载更多作者筛选项</button>}
+            {watermarkError && <p role="alert" className="pc-error">{watermarkError}</p>}
+            <p className="muted">按本站入库时间排列，只包含已确认的订阅作品。</p>
+          </div>
+        </Drawer>}
         {feedError && <p role="alert" className="pc-error">{feedError}</p>}
-        {loading && <p role="status">正在读取订阅新作品…</p>}
+        {loading && (items.length ? <p role="status">正在读取订阅新作品…</p>
+          : <div className="pc-feed" role="status" aria-label="正在读取订阅新作品…">
+            {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} variant="card" />)}
+          </div>)}
         {refreshAvailable && <p role="status" className="muted">有更新，刷新后从最新作品开始。</p>}
         {!!items.length && <div className="pc-feed">{items.map(work => <FeedCard key={work.work_id} work={work} api={api}
           manager={context.media} generation={context.authGeneration}

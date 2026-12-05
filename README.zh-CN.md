@@ -16,25 +16,39 @@
 
 真实下载受抖音访问状态、作品权限和平台变化影响。已保存的评论是本地快照，不是线上实时镜像。
 
-## 界面截图
+## CR-5 网页预览
 
-截图来自使用合成演示数据的 CR-4 网页预览，不展示真实抖音账号，也不是 Apple 原生应用。
+手机端使用站内竖滑切条、五栏导航和三列封面墙；桌面端提供宽剧场和可折叠详情。下载页按状态分段，回执仍按任务编号直达。站内沉浸不等同于浏览器全屏。
 
-**桌面视频库 · 浅色主题 · 1440 px**
+以下使用合成作品和任务，宽度为手机 390 px、桌面 1440 px。CR-5 是源码预览，不是公开镜像或新发行版。
 
-![Cloudrift 浅色桌面视频库](docs/screenshots/cr4-desktop-library.png)
+**手机刷视频（深色）**
 
-**手机订阅页 · 深色主题 · 390 px**
+![手机刷视频（深色）](docs/screenshots/cr5-mobile-feed.png)
 
-![Cloudrift 深色手机订阅页](docs/screenshots/cr4-mobile-subscriptions.png)
+**手机订阅封面墙（深色）**
+
+![手机订阅封面墙（深色）](docs/screenshots/cr5-mobile-gallery.png)
+
+**手机下载（深色）**
+
+![手机下载（深色）](docs/screenshots/cr5-mobile-downloads.png)
+
+**桌面剧场与详情（浅色）**
+
+![桌面剧场与详情（浅色）](docs/screenshots/cr5-desktop-theater.png)
+
+**桌面视频库（浅色）**
+
+![桌面视频库（浅色）](docs/screenshots/cr5-desktop-gallery.png)
 
 ## 快速开始
 
-从新检出的仓库或解压后的源码根目录执行命令。两种方式都在启动后打开 `http://localhost:8090`，首次进入时创建管理员密钥。如需下载且需要抖音登录，请先在设置中配置你自己的抖音会话，再到 **任务 → 下载队列** 粘贴分享链接。下载完成的作品可在视频库观看。
+从新检出的仓库或解压后的源码根目录执行命令。两种方式都在启动后打开 `http://localhost:8090`，首次进入时创建管理员密钥。如需下载且需要抖音登录，请先在设置中配置你自己的抖音会话，再到 **下载 → 下载队列** 粘贴分享链接。下载完成的作品可在视频库观看。
 
 ### Docker Compose
 
-使用带 Compose v2 的 Docker 和 Linux amd64 运行环境。首次无缓存构建需要联网获取基础镜像和依赖。请从当前源码构建，历史 v1.3.6 镜像不包含 CR-4 预览。
+使用带 Compose v2 的 Docker 和 Linux amd64 运行环境。首次无缓存构建需要联网获取基础镜像和依赖。请从当前源码构建，历史 v1.3.6 镜像不包含 CR-5 预览。
 
 ```sh
 test -e .env || cp .env.example .env

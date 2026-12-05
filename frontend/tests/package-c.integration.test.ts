@@ -221,7 +221,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     for (const [remaining, lowDisk] of [[90, false], [0, true], [90, true]] as const) {
       const { page, calls } = await open('subscriptions', 1440, { remaining, lowDisk });
       try {
-        const warnings = page.locator('.sidebar .task-warnings');
+        const warnings = page.locator('.sidebar .task-warnings:visible');
         await warnings.getByText(remaining ? '429' : '低盘', { exact: true }).waitFor({ timeout: 4000 });
         assert.equal(await warnings.getByText('429', { exact: true }).count(), Number(remaining > 0));
         assert.equal(await warnings.getByText('低盘', { exact: true }).count(), Number(lowDisk));
@@ -235,6 +235,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     try {
       await page.getByRole('button', { name: /已确认第一条/ }).waitFor();
       const loaded = page.waitForResponse(res => res.url().includes('author_key='));
+      await page.getByRole('button', { name: /^筛选 ·/ }).click();
       await page.getByLabel('筛选已确认作者').selectOption(authorKey);
       await loaded;
       await page.getByRole('button', { name: /已确认第一条/ }).waitFor();
@@ -282,8 +283,11 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       await quickView.getByRole('button', { name: '完整工作台' }).click();
       await quickView.waitFor({ state: 'detached' });
       await page.getByText('合成失败说明').waitFor();
-      await page.getByRole('button', { name: '全局恢复 · 仅解除 global' }).click();
-      let dialog = page.getByRole('dialog');
+      const openAdvanced = () => page.getByRole('button', { name: '筛选与批量' }).click();
+      const advanced = page.getByRole('dialog', { name: '筛选与批量' });
+      await openAdvanced();
+      await advanced.getByRole('button', { name: '全局恢复 · 仅解除 global' }).click();
+      let dialog = page.getByRole('dialog', { name: '核对批量范围' });
       await dialog.getByText('只解除 global，不改变其他暂停来源。').waitFor();
       conflict();
       await dialog.getByRole('button', { name: '确认提交' }).click();
@@ -292,17 +296,18 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       await page.getByLabel('精确任务状态').selectOption('failed');
       assert.deepEqual(await page.getByLabel('条件批量操作').locator('option').allTextContents(), ['重试', '取消', '暂停', '恢复']);
       await page.getByRole('button', { name: '预览匹配任务' }).click();
-      dialog = page.getByRole('dialog');
       await dialog.getByText(/命中 1 条/).waitFor();
       await dialog.getByRole('button', { name: '确认提交' }).click();
       await page.getByText(/已提交 1 · 实际停止/).waitFor();
       assert.deepEqual(calls.filter(call => call.path === '/api/tasks/v2/batch').at(-1)?.body,
         { scope: 'filter', action: 'retry', items: [{ id: taskId, version: 4 }], preview_digest: digest });
       truncate();
-      await page.getByRole('button', { name: '预览匹配任务' }).click();
+      await openAdvanced();
+      await advanced.getByRole('button', { name: '预览匹配任务' }).click();
       await dialog.getByText(/超过 1000 条/).waitFor();
       assert.equal(await dialog.getByRole('button', { name: '确认提交' }).isDisabled(), true);
       await dialog.getByRole('button', { name: '关闭' }).click();
+      await advanced.getByRole('button', { name: '关闭' }).click();
       await page.getByLabel('选择本页').check();
       await page.getByRole('button', { name: '删除所选终态记录' }).click();
       await dialog.getByText(/不删已保存媒体/).waitFor();
@@ -312,6 +317,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
         { action: 'delete', ids: [taskId], expected_versions: { [taskId]: 4 }, terminal_only: true });
       await page.getByLabel('选择本页').check();
       await page.getByRole('button', { name: '取消并删除任务记录' }).filter({ visible: true }).click();
+      dialog = page.getByRole('dialog', { name: '取消并删除任务记录' });
       await dialog.getByText(/其中未结束 0 条/).waitFor();
       await dialog.getByRole('button', { name: '确认提交' }).click();
       await page.getByText(/已提交 1 · 实际停止/).waitFor();

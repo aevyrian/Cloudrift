@@ -93,3 +93,37 @@
   .b-wall { --b-col-gap: 12px; --b-row-gap: 12px; }
   @container shell (max-width: 1020px) { .b-wall { --b-cols: 2; } }
 }
+
+.b-tile-author .icon { display: none; }
+.cr5-library-links { display: none; }
+.cr5-library .b-wall {
+  --b-ratio-height: 1.3333333333333333;
+  --b-cols: 5;
+  --b-col-gap: 8px;
+  --b-row-gap: 12px;
+  --b-copy: 64px;
+  --b-row: calc(4 * var(--b-cell) / 3 + var(--b-copy));
+}
+.cr5-library .b-cover, .cr5-library .b-gallery-grid > .skeleton--card { aspect-ratio: 3 / 4; }
+@media (min-width: 1200px) { .cr5-library .b-wall { --b-cols: 6; } }
+@media (min-width: 1500px) { .cr5-library .b-wall { --b-cols: 7; } }
+@media (max-width: 768px) {
+  .cr5-library .b-gallery-tools { padding-block: 8px; }
+  .cr5-library .b-search { flex-basis: calc(100% - 64px); }
+  .cr5-library-links { display: flex; gap: 4px; }
+  .cr5-library .b-wall {
+    --b-cols: 3; --b-col-gap: 2px; --b-row-gap: 2px; --b-copy: 0px;
+    padding: 0 0 8px;
+  }
+  .cr5-library .b-gallery-grid, :root[data-pc-dense=true] .cr5-library .b-gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+  .cr5-library .b-tile { position: relative; overflow: hidden; }
+  .cr5-library .b-tile-watch, .cr5-library .b-cover { border-radius: 0; }
+  .cr5-library .b-tile-watch:focus-visible { outline-offset: -4px; }
+  .cr5-library .b-tile-title { position: absolute; inset: auto 0 0; padding: 18px 32px 4px 5px;
+    background: linear-gradient(transparent, #09090bee); font-size: 12px; color: white; line-height: 16px; }
+  .cr5-library .b-cover-meta { z-index: 1; bottom: 3px; right: 3px; background: #09090be8; }
+  .cr5-library .b-tile-sub { position: absolute; top: 2px; right: 2px; }
+  .cr5-library .b-tile-author { display: grid; place-items: start end; width: 44px; padding: 0; }
+  .cr5-library .b-tile-author .icon { display: block; width: 22px; height: 22px; padding: 4px; background: #09090bdd; color: white; border-radius: 5px; }
+  .cr5-library .b-tile-author span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+}

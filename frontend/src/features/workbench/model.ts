@@ -13,12 +13,14 @@ export const reasonLabels: Record<string, string> = {
   retry_scheduled: '自动补跑', global_pause: '全局队列暂停', queue_cooldown: '队列冷却',
   large_deferred: '大任务延期', disk_low: '可用空间不足',
 };
+export const downloadGroups = { ongoing: '进行中', completed: '完成', failed: '失败' } as const;
+export type DownloadGroup = keyof typeof downloadGroups;
 export type Bucket = keyof typeof buckets;
 export type Status = keyof typeof statuses;
 export type Action = keyof typeof actions;
 export type BatchAction = Exclude<Action, 'confirm'>;
 export type Scope = 'global' | 'selected' | 'filter';
-export type TaskFilter = { bucket?: Bucket; status?: Status; kind?: 'author' | 'detail'; q?: string; author_id?: string };
+export type TaskFilter = { bucket?: Bucket; status_group?: DownloadGroup; status?: Status; kind?: 'author' | 'detail'; q?: string; author_id?: string };
 export interface Task {
   id: string; row_version: number; kind: 'author' | 'detail'; author_id?: string | null; link: string; status: Status;
   display_bucket: Bucket; display_state?: string; display_label?: string; task_reason?: string; pause_source?: string | null;

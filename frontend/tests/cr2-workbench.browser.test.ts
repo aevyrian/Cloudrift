@@ -319,7 +319,9 @@ test('CR-2 合成 API、真实路由和任务工作台', async t => {
   await t.test('当前筛选和第 2 页不含目标，提交后仍按 ID 直达并保留筛选/分页', async tt => {
     const app = await open('#/workbench?author_id=' + authorId, { result: { id: idB }, list: () => [task(idC)] });
     tt.after(app.close);
+    await click(button(app.page, '筛选与批量'));
     await enter(app.page.getByRole('textbox', { name: '搜索任务关键词' }), '无关');
+    await click(app.page.getByRole('dialog', { name: '筛选与批量' }).getByRole('button', { name: '关闭', exact: true }));
     await click(button(app.page, '下一页'));
     await visible(app.page.getByText(/第 2 页/));
     await submit(app.page);
@@ -328,7 +330,9 @@ test('CR-2 合成 API、真实路由和任务工作台', async t => {
     assert.deepEqual(detailReads(app.calls), [detailPath(idB)]);
     assert.equal(new URL(app.page.url()).hash, '#/workbench?author_id=' + authorId + '&task_id=' + idB);
     await click(button(dialog(app.page), '关闭'));
+    await click(button(app.page, '筛选与批量'));
     assert.equal(await app.page.getByRole('textbox', { name: '搜索任务关键词' }).inputValue(), '无关');
+    await click(app.page.getByRole('dialog', { name: '筛选与批量' }).getByRole('button', { name: '关闭', exact: true }));
     await visible(app.page.getByText(/第 2 页/));
     assert.ok(app.calls.some(c => c.url.searchParams.get('offset') === '50' && c.url.searchParams.get('q') === '无关'
       && c.url.searchParams.get('author_id') === authorId));

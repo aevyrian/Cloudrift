@@ -126,7 +126,7 @@ function Workspace({ controller, router, registry = featureRegistry, auth, navig
         event.preventDefault();
         if (overlay?.kind === 'command') router.closeOverlay();
         else context.openCommand();
-      } else if (event.key === 'Escape' && playerActive && !overlay && !document.fullscreenElement) {
+      } else if (event.key === 'Escape' && playerActive && !overlay && !document.fullscreenElement && !document.querySelector('dialog[open]')) {
         router.closePlayer();
       }
     }

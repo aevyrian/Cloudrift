@@ -109,3 +109,44 @@
   .pc-setting-row--device { grid-template-columns: minmax(0, 1fr); }
   .pc-setting-row--device .pc-control { justify-content: start; }
 }
+
+.cr5-subscription-filter > .btn:first-child { min-width: 0; }
+.cr5-card-description { display: grid; gap: 2px; }
+.cr5-cover-tag { position: absolute; right: 4px; top: 4px; z-index: 1; padding: 1px 4px; color: #fff;
+  background: #09090bd9; border-radius: 4px; font-size: 11px; }
+.cr5-subscription .pc-feed { grid-template-columns: repeat(auto-fill, minmax(min(148px, 100%), 1fr)); gap: 12px 8px; }
+.cr5-subscription .pc-feed > .skeleton { aspect-ratio: 3 / 4; }
+@media (max-width: 768px) {
+  .cr5-subscription:not(.cr5-subscription--manage) { gap: 4px; padding-inline: 0; }
+  .cr5-subscription:not(.cr5-subscription--manage) > :not(.pc-feed, .surface) {
+    margin-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+  }
+  .cr5-subscription .pc-feed, :root[data-pc-dense=true] .cr5-subscription .pc-feed { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+  .cr5-subscription .pc-feed-card, .cr5-subscription .pc-cover { border-radius: 0; }
+  .cr5-subscription .pc-feed-card { position: relative; aspect-ratio: 3 / 4; overflow: hidden; gap: 0; }
+  .cr5-subscription .pc-feed-card:focus-visible { outline-offset: -4px; }
+  .cr5-subscription .pc-feed-card > strong { position: absolute; inset: auto 0 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; background: linear-gradient(transparent, #09090bee); padding: 18px 5px 4px; color: white; font-size: 12px; }
+  .cr5-subscription .cr5-card-description { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cr5-subscription-filter { flex-wrap: nowrap; }
+  .cr5-subscription-filter > .btn:first-child { overflow: hidden; text-overflow: ellipsis; }
+}
+
+.cr5-queue-heading { display: flex; min-width: 0; gap: 8px; justify-content: space-between; align-items: center; }
+.cr5-download-segments { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, 440px); }
+.cr5-task-actions { display: flex; align-items: start; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cr5-task-actions > details[open] { max-width: 100%; }
+@media (max-width: 768px) {
+  .pc-page.cr5-workbench { gap: 8px; padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
+  .cr5-submit { padding: 8px; gap: 4px; }
+  .cr5-submit .pc-tools { flex-wrap: nowrap; }
+  .cr5-submit .pc-flex { flex-basis: 0; }
+  .cr5-submit .muted { font-size: 12px; }
+  .cr5-workbench .pc-task { grid-template-columns: minmax(0, 1fr) 60px; gap: 4px; padding: 8px; }
+  .cr5-workbench:not(.cr5-workbench--selecting) :is(.pc-task-select, .cr5-select-page) { display: none; }
+  .cr5-workbench--selecting .pc-task { grid-template-columns: 44px minmax(0, 1fr) 60px; }
+  .cr5-task-actions { justify-content: end; }
+  .cr5-task-actions:has(details[open]) { grid-column: 1 / -1; }
+  .cr5-task-actions > details > summary { padding-inline: 6px; }
+  .cr5-download-segments .chip { padding-inline: 4px; }
+}

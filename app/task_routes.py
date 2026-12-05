@@ -22,6 +22,7 @@ from .task_store import (
 TaskStatus = Literal['queued', 'parsing', 'downloading', 'paused', 'rate_limited', 'awaiting_confirmation',
                      'completed', 'no_update', 'failed', 'interrupted', 'cancelled']
 TaskBucket = Literal['active', 'queued', 'scheduled', 'confirmation', 'paused', 'history']
+TaskStatusGroup = Literal['ongoing', 'completed', 'failed']
 TaskKind = Literal['author', 'detail']
 TaskAction = Literal['retry', 'cancel', 'delete', 'pause', 'resume']
 BatchScope = Literal['global', 'selected', 'filter']
@@ -70,6 +71,7 @@ class TaskBatchFilter(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: TaskStatus | None = None
     bucket: TaskBucket | None = None
+    status_group: TaskStatusGroup | None = None
     kind: TaskKind | None = None
     author_id: str | None = Field(default=None, min_length=1, max_length=128)
     q: str | None = Field(default=None, max_length=200)
@@ -180,9 +182,10 @@ def register_task_routes(app, *, store, service, disk_guard, authorize, sender_o
                  author_id: str | None = Query(default=None, min_length=1, max_length=128),
                  q: str | None = Query(default=None, max_length=200),
                  offset: int = Query(default=0, ge=0, le=2**31-1), limit: int = Query(default=50, ge=1, le=100),
-                 since_version: str | None = Query(default=None, max_length=160)):
+                 since_version: str | None = Query(default=None, max_length=160),
+                 status_group: TaskStatusGroup | None = None):
         disk = disk_guard.snapshot()
-        result = task_page(store, TaskFilter(status, bucket, kind, author_id, q), offset, limit, since_version,
+        result = task_page(store, TaskFilter(status, bucket, kind, author_id, q, status_group), offset, limit, since_version,
                            disk_low=disk['disk_low'])
         if not result['not_modified']:
             result['items'] = [public_task(task, compact=True) for task in result['items']]

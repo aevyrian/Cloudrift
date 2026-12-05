@@ -213,7 +213,8 @@ async def run_server():
         try:
             await fixture.seed_catalog()
             server = Server(uvicorn.Config(fixture.app, host='127.0.0.1', port=0, lifespan='off',
-                                           proxy_headers=False, log_level='warning', access_log=False))
+                                           proxy_headers=False, log_level='warning', access_log=False,
+                                           timeout_graceful_shutdown=4))
             media_offset = 0
             media_clock = SimpleNamespace(time=lambda: time.time() + media_offset, monotonic=time.monotonic)
 

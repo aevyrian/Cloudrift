@@ -77,7 +77,8 @@ interface Compatibility {
   error?: string;
 }
 
-export function VideoAsset({ context, workId, item, active, prefs, onEnded, transport, initialResume, onPosition }: AssetProps & {
+export function VideoAsset({ context, workId, item, active, releaseWhenInactive, prefs, onEnded, transport, initialResume, onPosition }: AssetProps & {
+  releaseWhenInactive?: boolean;
   prefs: Pick<Preferences, 'default_muted' | 'volume' | 'speed' | 'loop'>;
   onEnded: () => void;
   transport: (controls: ReactNode) => ReactNode;
@@ -130,6 +131,7 @@ export function VideoAsset({ context, workId, item, active, prefs, onEnded, tran
     const current = () => isEnabled.current && video.current === node && playAttempt.current === attempt && api.authGeneration() === generation;
     try {
       await node.play();
+      if (!isEnabled.current) node.pause();
       if (current() && interactive) setBlocked(undefined);
     } catch (error) {
       if (!current() || !intent.current || (error as Error).name !== 'NotAllowedError') return;
@@ -138,6 +140,7 @@ export function VideoAsset({ context, workId, item, active, prefs, onEnded, tran
         setMuted(true);
         try {
           await node.play();
+          if (!isEnabled.current) node.pause();
           if (current()) setBlocked('muted');
           return;
         } catch { /* A user gesture may also be required for muted media. */ }
@@ -227,6 +230,12 @@ export function VideoAsset({ context, workId, item, active, prefs, onEnded, tran
     if (!enabled) {
       playAttempt.current++;
       node.pause();
+      if (releaseWhenInactive && loadedUrl.current) {
+        sourceState.current ??= { time: node.currentTime, playing: intent.current };
+        loadedUrl.current = '';
+        node.removeAttribute('src');
+        node.load();
+      }
       return;
     }
     if (!url) return;
@@ -251,7 +260,7 @@ export function VideoAsset({ context, workId, item, active, prefs, onEnded, tran
       sourceState.current = { time: sourceState.current?.time ?? node.currentTime, playing: intent.current };
       node.load();
     }
-  }, [enabled, url, revision]);
+  }, [enabled, url, revision, releaseWhenInactive]);
 
   function end() {
     intent.current = false;
