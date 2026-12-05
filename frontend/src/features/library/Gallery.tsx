@@ -1,9 +1,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { section, toAuthorIdentity, toLocalWorkId } from '../contracts.ts';
+import { section, routeHref, toAuthorIdentity, toLocalWorkId } from '../contracts.ts';
 import type { AuthorIdentity, FeatureContext, PageSlotProps } from '../contracts.ts';
-import { EmptyState, Icon, Skeleton } from '../../ui/index.ts';
+import { Drawer, EmptyState, Icon, Skeleton } from '../../ui/index.ts';
 import { restoreSourceAnchor } from '../player/model.ts';
 import { useFavoriteOverrides } from '../favorites/workState.ts';
 import { fetchGalleryPage } from './catalog.ts';
@@ -105,7 +105,7 @@ export function Gallery({ page, authorKey, favorites = false, tag, toolbar, rend
   const resetFilters = !authorKey && !favorites && Object.keys(route.query).length > 0
     ? <button className="btn" type="button" onClick={() => context.navigate(section('library'))}>清除筛选</button> : undefined;
   const first = works.find(work => toLocalWorkId(work.id));
-  return <div className="b-gallery">
+  return <div className={'b-gallery' + (route.name === 'library' ? ' cr5-library' : '')}>
     {(toolbar || (showStart && first)) && <div className="b-gallery-tools">
       {toolbar}
       {showStart && first && <button className="btn primary" type="button" onClick={() => {
@@ -117,14 +117,14 @@ export function Gallery({ page, authorKey, favorites = false, tag, toolbar, rend
       <div className="b-gallery-grid b-window-grid" aria-label="作品封面">
       {works.slice(window.start, window.end).map(work => <article className="b-tile" key={work.id} data-work-id={work.id}>
         <button type="button" className="b-tile-watch" data-focus-key="play" disabled={!toLocalWorkId(work.id)}
-          title={work.title || '未命名作品'} onClick={event => play(work, event.currentTarget.closest('article'))}>
+          aria-label={work.title || '未命名作品'} title={work.title || '未命名作品'} onClick={event => play(work, event.currentTarget.closest('article'))}>
           <Cover work={work} context={context} root={viewportRef.current} active={active} />
           <span className="b-tile-title ell">{work.title || '未命名作品'}</span>
         </button>
         <div className="b-tile-sub">
           <button type="button" className="b-tile-author ell" disabled={!toLocalWorkId(work.id)}
-            title={work.author_name || '身份待核实'} onClick={() => goToAuthor(context, work.id, work.author_key)}>
-            {work.author_name ? '@' + work.author_name : '身份待核实'}
+            aria-label={work.author_name || '身份待核实'} title={work.author_name || '身份待核实'} onClick={() => goToAuthor(context, work.id, work.author_key)}>
+            <Icon name="people" /><span>{work.author_name ? '@' + work.author_name : '身份待核实'}</span>
           </button>
           {renderAction?.(work)}
         </div>
@@ -152,6 +152,7 @@ export function Gallery({ page, authorKey, favorites = false, tag, toolbar, rend
 
 function SearchFilters({ page }: { page: PageSlotProps<'library'> }) {
   const query = page.route.query;
+  const [filterOpen, setFilterOpen] = useState(false);
   const [draft, setDraft] = useState(query.q ?? '');
   useEffect(() => setDraft(query.q ?? ''), [query.q]);
   const set = (key: string, value: string) => {
@@ -167,6 +168,8 @@ function SearchFilters({ page }: { page: PageSlotProps<'library'> }) {
         maxLength={200} value={draft} onChange={event => setDraft(event.target.value)} />
       <button type="submit" className="btn">搜索</button>
     </form>
+    <button type="button" className="btn cr5-library-filter" aria-haspopup="dialog" onClick={() => setFilterOpen(true)}>筛选</button>
+    {filterOpen && <Drawer title="作品筛选" onClose={() => setFilterOpen(false)}>
     <div className="b-filters-row">
       <select className="select" aria-label="媒体类型" value={query.media_type ?? 'all'} onChange={event => set('media_type', event.target.value === 'all' ? '' : event.target.value)}>
         <option value="all">全部</option><option value="video">视频</option><option value="images">图集 / 实况</option>
@@ -176,6 +179,14 @@ function SearchFilters({ page }: { page: PageSlotProps<'library'> }) {
       </select>
       <label className="b-check"><input type="checkbox" checked={query.favorite === 'true'} onChange={event => set('favorite', event.target.checked ? 'true' : '')} />仅收藏</label>
     </div>
+    </Drawer>}
+    <nav className="cr5-library-links" aria-label="库内浏览">
+      {(['history', 'favorites'] as const).map(name => <a key={name} className="chip" href={routeHref(section(name))}
+        onClick={event => {
+          if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          event.preventDefault(); page.context.navigate(section(name));
+        }}>{name === 'history' ? '历史' : '收藏'}</a>)}
+    </nav>
   </div>;
 }
 

@@ -9,6 +9,11 @@ from dataclasses import dataclass
 
 
 TASK_BATCH_LIMIT = 1000
+DOWNLOAD_STATUS_GROUPS = {
+    'ongoing': "t.status IN ('queued','parsing','downloading','paused','rate_limited','awaiting_confirmation')",
+    'completed': "t.status IN ('completed','no_update')",
+    'failed': "t.status IN ('failed','interrupted')",
+}
 TERMINAL = "status IN ('completed','no_update','failed','interrupted','cancelled')"
 GLOBAL_ELIGIBILITY = {
     'pause': "status IN ('queued','parsing','downloading')",
@@ -30,6 +35,7 @@ class TaskFilter:
     kind: str | None = None
     author_id: str | None = None
     q: str | None = None
+    status_group: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, 'q', (self.q or '').strip() or None)
@@ -48,6 +54,10 @@ class TaskFilter:
             if self.bucket not in TASK_BUCKETS:
                 raise ValueError('任务分组无效')
             clauses.append(f'({TASK_BUCKETS[self.bucket]})')
+        if self.status_group is not None:
+            if self.status_group not in DOWNLOAD_STATUS_GROUPS:
+                raise ValueError('下载状态分组无效')
+            clauses.append(DOWNLOAD_STATUS_GROUPS[self.status_group])
         if self.q:
             params['q'] = self.q
             clauses.append("""(
@@ -115,19 +125,31 @@ def _active_rate_limit(store, db, now):
     return deadline if deadline > now else 0
 
 
-def _describe_v2(store, row, queue, rate_limit):
+def _describe_v2(store, row, queue, rate_limit, *, disk_low):
     task = store._describe_task(row, queue)
-    if task is not None:
-        task.update(_display_state(task | {'queue_rate_limit_until': rate_limit}, now=queue.now))
+    if task is None:
+        return None
+    task.update(_display_state(task | {'queue_rate_limit_until': rate_limit}, now=queue.now))
+    task['auto_resume_at'] = None
+    task['disk_blocked'] = False
+    # The scheduler claims only queued, due rows with an open queue and available space.
+    # In particular, it does not auto-claim a rate_limited row after the cooldown.
+    if task['status'] == 'queued' and not queue.paused and not task['pause_source']:
+        if disk_low:
+            task['disk_blocked'] = True
+        else:
+            deadline = max(queue.cooldown, task['retry_at'])
+            if deadline > queue.now:
+                task['auto_resume_at'] = deadline
     return task
 
 
-def task_detail_v2(store, task_id):
+def task_detail_v2(store, task_id, *, disk_low=False):
     with store.connect(read_only=True) as db:
         db.execute('BEGIN')
         queue = store._queue_state(db)
         row = db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
-        return _describe_v2(store, row, queue, _active_rate_limit(store, db, queue.now))
+        return _describe_v2(store, row, queue, _active_rate_limit(store, db, queue.now), disk_low=disk_low)
 
 
 def task_page(store, task_filter, offset, limit, since, *, disk_low=False):
@@ -159,7 +181,7 @@ def task_page(store, task_filter, offset, limit, since, *, disk_low=False):
             WHERE {where} ORDER BY t.created_at DESC,t.rowid DESC LIMIT :limit OFFSET :offset""",
                           params | {'limit': limit, 'offset': offset})
         return {'version': version, 'not_modified': False, 'bucket_counts': counts, 'total': total,
-                'items': [_describe_v2(store, row, queue, rate_limit) for row in rows],
+                'items': [_describe_v2(store, row, queue, rate_limit, disk_low=disk_low) for row in rows],
                 'next_offset': offset + limit if offset + limit < total else None,
                 'queue_paused': queue.paused, 'queue_resume_at': queue.cooldown,
                 'download_busy': bool(store._media_due(db, queue))}

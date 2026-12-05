@@ -198,6 +198,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertNotIn('cdn.example.invalid', response.text)
         video, mixed = response.json()['items']
         self.assertIsNone(video['cover'])
+        self.assertEqual(mixed['cover']['index'], 0)
         self.assertFalse(video['favorite'])
         self.assertEqual((mixed['work_id'], mixed['title'], mixed['author_key'], mixed['author_name'],
                           mixed['media_type'], mixed['ingested_at'], mixed['duration_ms'], mixed['image_count'],

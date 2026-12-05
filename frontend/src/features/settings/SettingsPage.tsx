@@ -4,9 +4,10 @@ import type { CommandProvider, FeatureContext, PageSlotProps } from '../contract
 import { EmptyState, Icon } from '../../ui/index.ts';
 import type { IconName } from '../../ui/index.ts';
 import { CommentAccounts, CommentChannel } from '../comments/CommentSettings.tsx';
+import { AboutChanges, AboutHelp, AboutVersions } from './AboutSettings.tsx';
 import { CookieSync, DownloadControl, useDownload } from './DownloadSettings.tsx';
 import type { DownloadPanel } from './DownloadSettings.tsx';
-import { findSettings, settingGroups, settingRows } from './model.ts';
+import { findSettings, senderScriptPath, settingGroups, settingRows } from './model.ts';
 import type { Group, Setting } from './model.ts';
 import { deviceDefaults, updateDevicePreferences, useDevicePreferences } from './preferences.ts';
 import type { PreferenceKey, Preferences } from './preferences.ts';
@@ -14,7 +15,7 @@ import { AdminKey, SenderTokens } from './SecuritySettings.tsx';
 import { AuthorSchedule, DiagnosticsDownload, DiskStatus, DownloadDirectory, LegacyScan, TranscodeStatus } from './StorageSettings.tsx';
 
 const icons: Record<Group, IconName> = {
-  playback: 'play', download: 'queue', subscriptions: 'people', comments: 'chat', security: 'gear', storage: 'grid', appearance: 'gear',
+  playback: 'play', download: 'queue', subscriptions: 'people', comments: 'chat', security: 'gear', storage: 'grid', appearance: 'gear', about: 'clock',
 };
 type SettingRoute = PageSlotProps<'settings'>['route'];
 export const settingsCommands: CommandProvider = {
@@ -82,7 +83,7 @@ export function SettingsPage({ route, Header, context, viewportRef, active }: Pa
         {text && <button className="btn" type="button" onClick={() => { setText(''); search.current?.focus(); }}>清除</button>}
       </div>
       <div className={'pc-settings-layout' + (requestedGroup ? ' pc-settings-open' : '') + (text.trim() ? ' pc-settings-matches' : '')}>
-        <nav className="pc-settings-nav" aria-label="七组设置">
+        <nav className="pc-settings-nav" aria-label="设置分组">
           {settingGroups.map(group => <button type="button" key={group.id} className="pc-settings-category"
             aria-current={!text.trim() && selected === group.id ? 'page' : undefined} onClick={() => { setText(''); navigate(group.id); }}>
             <Icon name={icons[group.id]} /><span>{group.label}</span><Icon name="right" />
@@ -100,9 +101,9 @@ export function SettingsPage({ route, Header, context, viewportRef, active }: Pa
           </div>}
           {groups.map(group => {
             const rows = (text.trim() ? matching : settingRows).filter(row => row.group === group.id);
-            return <section key={group.id} className="pc-settings-group" aria-label={group.label}>
+            return <section key={group.id} className="pc-settings-group" aria-labelledby={'pc-settings-group-' + group.id}>
               <header className="pc-group-heading">
-                <h2>{group.label}</h2>
+                <h2 id={'pc-settings-group-' + group.id}>{group.label}</h2>
                 {group.id === 'download' && <CookieSync context={context} updated={panel.load} marked={highlight === 'cookie_sync'} />}
               </header>
               <p className="pc-group-intro muted">{group.description}</p>
@@ -136,7 +137,10 @@ function SettingRow({ row, context, prefs, panel, marked }: { row: Setting; cont
     key === 'comment_accounts' ? <CommentAccounts context={context} /> :
     key === 'admin_key' ? <AdminKey context={context} /> :
     key === 'sender_tokens' ? <SenderTokens context={context} /> :
-    key === 'sender_install' ? <a className="btn" href="/douyin-send.user.js" target="_blank" rel="noopener noreferrer">打开 Sender 安装脚本</a> :
+    key === 'sender_install' ? <a className="btn" href={senderScriptPath} target="_blank" rel="noopener noreferrer">打开 Sender 安装脚本</a> :
+    key === 'about_versions' ? <AboutVersions siteVersion={context.session.version} /> :
+    key === 'about_help' ? <AboutHelp /> :
+    key === 'about_changes' ? <AboutChanges /> :
     key === 'logout' ? <button className="btn" type="button" onClick={context.sessionActions.logout}>退出登录</button> :
     key === 'download_dir' ? <DownloadDirectory context={context} current={panel.current} refresh={panel.load} /> :
     key === 'disk' ? <DiskStatus context={context} /> :
@@ -149,7 +153,8 @@ function SettingRow({ row, context, prefs, panel, marked }: { row: Setting; cont
       updateDevicePreferences({ theme, dense, motion, hotkeys });
       context.showToast({ message: '已恢复本机外观与快捷键默认值。' });
     }}>恢复外观与快捷键</button> : null;
-  return <article className="pc-setting-row" id={key === 'cookie_sync' ? undefined : 'pc-setting-' + key} tabIndex={-1}
+  return <article className={'pc-setting-row' + (key in deviceDefaults ? ' pc-setting-row--device' : '')}
+    id={key === 'cookie_sync' ? undefined : 'pc-setting-' + key} tabIndex={-1}
     data-setting-match={marked || undefined} aria-labelledby={headingId}>
     <div><h3 id={headingId}>{row.label}</h3><p className="muted">{row.description}</p></div>
     {body && <div className="pc-setting-body">{body}</div>}

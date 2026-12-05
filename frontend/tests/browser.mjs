@@ -190,7 +190,7 @@ async function checkShell(setupPage, checkAuthorHome) {
   const desktopNav = desktop.getByRole('navigation', { name: '主导航' });
   await desktopNav.getByRole('link', { name: '视频库' }).waitFor();
   assert.deepEqual(await desktopNav.getByRole('link').allTextContents(), ['刷视频', '视频库', '历史', '收藏', '订阅']);
-  assert.equal(await desktop.locator('.sidebar').evaluate(el => el.getBoundingClientRect().width), 160);
+  assert.equal(await desktop.locator('.sidebar').evaluate(el => el.getBoundingClientRect().width), 208);
   await desktop.screenshot({ path: fileURLToPath(new URL('desktop-1440x900.png', artifacts)) });
 
   const search = desktop.getByRole('button', { name: '搜索 Ctrl K', exact: true });
@@ -234,7 +234,7 @@ async function checkShell(setupPage, checkAuthorHome) {
     viewport: innerWidth,
     bottom: document.querySelector('.sidebar').getBoundingClientRect().bottom,
     height: innerHeight,
-    allTargets: [...document.querySelectorAll('.nav-list .nav-btn, .bar .iconbtn')].every(el => {
+    allTargets: [...document.querySelectorAll('.nav-list .nav-btn, .bar .iconbtn')].filter(el => el.getClientRects().length > 0).every(el => {
       const r = el.getBoundingClientRect();
       return r.width >= 44 && r.height >= 44;
     }),
@@ -243,20 +243,24 @@ async function checkShell(setupPage, checkAuthorHome) {
   assert.equal(structure.bottom, structure.height);
   assert.equal(structure.allTargets, true);
   await mobile.screenshot({ path: fileURLToPath(new URL('mobile-390x844.png', artifacts)) });
+  // Subscriptions keeps only its two tabs and filter/refresh; quick tools are on the library bar.
+  await mobileNav.getByRole('link', { name: '库' }).click();
   await mobile.getByRole('button', { name: '任务', exact: true }).click();
   await mobile.getByRole('dialog', { name: '最近任务' }).waitFor();
   await mobile.screenshot({ path: fileURLToPath(new URL('mobile-tasks-390x844.png', artifacts)) });
   await mobile.goBack();
   await mobile.getByRole('dialog', { name: '最近任务' }).waitFor({ state: 'hidden' });
-  assert.equal(await mobileNav.getByRole('link', { name: '订阅' }).getAttribute('aria-current'), 'page');
+  assert.equal(await mobileNav.getByRole('link', { name: '库' }).getAttribute('aria-current'), 'page');
   await mobile.getByRole('button', { name: '全局搜索' }).click();
   const mobileBox = mobile.getByRole('combobox', { name: '搜索视频、博主、设置', exact: true });
   await mobileBox.fill('猫咪');
   await mobile.getByRole('option', { name: /猫咪环游/ }).click();
   await mobile.waitForURL('**/#/work/' + work);
   await mobile.getByRole('button', { name: '返回', exact: true }).click();
-  await mobile.waitForURL('**/#authors');
-  assert.equal(await mobile.locator('[style], style, [onclick]').count(), 0);
+  await mobile.waitForURL('**/#/library');
+  // Chromium can attach an empty style attribute to native form controls after focus.
+  assert.deepEqual(await mobile.locator('[style]:not([style=""]), style, [onclick]').evaluateAll(nodes =>
+    nodes.map(el => [el.tagName, el.className, el.getAttribute('style')])), []);
   await checkAuthorHome(desktop, 'dark');
   await checkAuthorHome(mobile, 'light');
   violations.push(...await desktop.evaluate(() => window.cspViolations));

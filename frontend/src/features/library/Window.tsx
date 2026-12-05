@@ -22,7 +22,7 @@ export function useGridWindow(ref: RefObject<HTMLElement | null>, viewport: RefO
       const width = wall.clientWidth - number('padding-left') - number('padding-right');
       if (!(width > 0)) return;
       const columns = number('--b-cols') || 5;
-      const pitch = (width - (columns - 1) * number('--b-col-gap')) / columns * 1.25 + number('--b-copy') + number('--b-row-gap');
+      const pitch = (width - (columns - 1) * number('--b-col-gap')) / columns * (number('--b-ratio-height') || 1.25) + number('--b-copy') + number('--b-row-gap');
       const top = Math.max(0, scroller.getBoundingClientRect().top - wall.getBoundingClientRect().top - number('padding-top'));
       const height = scroller.clientHeight;
       setMeasure(prior => prior.columns === columns && prior.pitch === pitch && prior.top === top && prior.height === height

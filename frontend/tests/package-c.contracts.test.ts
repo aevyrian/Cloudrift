@@ -63,8 +63,8 @@ test('评论默认小号，大号仅当前提交确认，交接仅使用已验�
   assert.equal(browserHandoff('bad', 'c'.repeat(32)), undefined);
 });
 test('统一设置目录支持名称、别名和字段搜索，空 Cookie 不提交', () => {
-  assert.equal(settingGroups.length, 7);
-  assert.equal(settingRows.length, 32);
+  assert.equal(settingGroups.length, 8);
+  assert.equal(settingRows.length, 35);
   assert.deepEqual(findSettings('download_concurrency').map(row => row.key), ['download_concurrency']);
   assert.ok(findSettings('浏览器登录').some(row => row.key === 'cookie_sync'));
   assert.deepEqual(downloadPatch({ quality_policy: 'confirm', cookie: ' ' }), { quality_policy: 'confirm' });
@@ -82,6 +82,9 @@ test('旧设置名称和常用关键词仍能找到改名后的设置', () => {
     ['默认全屏偏好', 'fullscreen', '默认全屏方式'],
     ['评论采集通道', 'comment_channel', '评论抓取方式'],
     ['恢复设备显示偏好', 'reset_device', '恢复默认外观与快捷键'],
+    ['版本号', 'about_versions', '当前版本'],
+    ['使用指引', 'about_help', '快速使用'],
+    ['更新日志', 'about_changes', '更新说明'],
   ];
   for (const [query, key, label] of cases) {
     assert.equal(findSettings(query).find(row => row.key === key)?.label, label, query);
@@ -94,7 +97,7 @@ test('Sender 明文只接受签发结果，不从列表字段提取', () => {
 test('下载标题右侧有 Cookie 同步，包 C 无内联样式和 URL 管理密钥', () => {
   const root = new URL('../src/features/', import.meta.url);
   const settings = readFileSync(new URL('settings/SettingsPage.tsx', root), 'utf8');
-  assert.match(settings, /<header className="pc-group-heading">[\s\S]*?<h2>\{group\.label\}<\/h2>[\s\S]*?\{group\.id === 'download' && <CookieSync/);
+  assert.match(settings, /<header className="pc-group-heading">[\s\S]*?<h2[^>]*>\{group\.label\}<\/h2>[\s\S]*?\{group\.id === 'download' && <CookieSync/);
   for (const dir of ['subscriptions', 'workbench', 'comments', 'settings']) {
     for (const entry of readdirSync(new URL(dir + '/', root)).filter(name => /\.tsx?$/.test(name))) {
       const source = readFileSync(new URL(dir + '/' + entry, root), 'utf8');

@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import sys
 import tempfile
 import unittest
 from datetime import datetime
@@ -8,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from app.core import Core, DownloadBlocked
 from app.legacy import LegacyIndex
 from app.main import JobService, make_app
 from app.store import Store
@@ -393,6 +396,416 @@ class AuthorDownloadFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({entry['id'] for entry in result['preview']}, {WORK_ID, original['id']})
         self.assertIsNotNone(self.store.work(WORK_ID))
         self.assertIsNotNone(self.store.work(original['id']))
+
+    async def test_premerged_partial_profile_is_not_reported_as_no_update(self):
+        item, = await self.core.parse(None, None)
+        files = await self.core.download(item)
+        self.store.save_work(item, files)
+        old_id = self.new_check()
+        self.store.update_task(old_id, status='failed', preview=[item])
+        successor_id = self.new_check()
+        self.assertEqual(self.store.requeue_task(old_id)['id'], successor_id)
+
+        async def partial(*args):
+            self.core.parse_issues = ['主页有作品缺少有效标识']
+            return []
+
+        self.core.parse = partial
+        await self.process(1000)
+        task = self.store.task(successor_id)
+        author = self.store.author('abc')
+        self.assertEqual((task['status'], task['total']), ('queued', 1))
+        self.assertGreater(task['retry_at'], 1000)
+        self.assertIn('主页有作品缺少有效标识', task['message'])
+        self.assertIn('主页有作品缺少有效标识', author['last_error'])
+        self.assertEqual(author['last_result'], '')
+        self.assertEqual(self.core.download_calls, 1)
+        self.assertEqual((self.root / 'media' / files[0]).read_bytes(), b'test-video')
+
+    async def test_merge_during_partial_parse_keeps_fresh_work_and_warning(self):
+        fresh, = await self.core.parse(None, None)
+        original = {**fresh, 'id': '7000000000000000008'}
+        old_id = self.new_check()
+        self.store.update_task(old_id, status='failed', preview=[original])
+        successor_id = self.new_check()
+
+        async def partial(*args):
+            self.assertEqual(self.store.requeue_task(old_id)['id'], successor_id)
+            self.core.parse_issues = ['同一页有作品暂不支持']
+            return [fresh]
+
+        self.core.parse = partial
+        await self.process(1000)
+        task = self.store.task(successor_id)
+        self.assertEqual((task['status'], task['completed'], task['total']), ('queued', 2, 3))
+        self.assertIn('已完整保存 2 个', task['message'])
+        self.assertIn('同一页有作品暂不支持', self.store.author('abc')['last_error'])
+        self.assertEqual({item['id'] for item in task['preview']}, {fresh['id'], original['id']})
+        self.assertEqual(self.store.stats()['works'], 2)
+
+    async def merged_warning_retry(self):
+        item, = await self.core.parse(None, None)
+        files = await self.core.download(item)
+        self.store.save_work(item, files)
+        old_id = self.new_check()
+        self.store.update_task(old_id, status='failed', preview=[item])
+        task_id = self.new_check()
+        self.assertEqual(self.store.requeue_task(old_id)['id'], task_id)
+        self.core.parse = AsyncMock(return_value=[])
+        self.core.parse_issues = ['合并批次有作品缺少有效标识']
+        await self.process(1000)
+        initial = self.store.task(task_id, include_author_merge=True)
+        self.assertGreater(initial['retry_at'], 1000)
+        self.assertFalse(initial['author_merge_pending'])
+        fields = ('id', 'desc', 'nickname', 'type', 'width', 'height')
+        self.assertEqual(self.client.get(f'/api/tasks/{task_id}').json()['preview'],
+                         [{key: item.get(key) for key in fields}])
+        self.assertEqual(initial['preview'], [item])
+        return item, initial
+
+    async def test_merged_parse_issue_is_still_actionable_in_same_next_day_batch(self):
+        _, initial = await self.merged_warning_retry()
+        # Reopen the service and SQLite store rather than using any in-memory parse state.
+        self.store = Store(self.root / 'data')
+        self.service = JobService(self.store, self.core, self.root / 'media')
+        with self.assertLogs('app.store', level='WARNING') as messages:
+            await self.process(initial['retry_at'])
+            task = self.store.task(initial['id'])
+            self.assertEqual((task['status'], task['retry_at'], task['total']), ('cancelled', initial['retry_at'], 1))
+        self.assertIn('合并批次有作品缺少有效标识', task['message'])
+        self.assertIn('合并批次有作品缺少有效标识', self.store.author('abc')['last_error'])
+        self.assertIn('合并批次有作品缺少有效标识', '\n'.join(messages.output))
+        self.assertEqual(self.core.download_calls, 1)
+
+    async def test_merged_retry_only_keeps_repeated_warning_not_extra_irrelevant_ones(self):
+        _, initial = await self.merged_warning_retry()
+        self.core.parse_issues += ['合并批次有作品缺少有效标识', '无关的主页缺项']
+        with self.assertLogs('app.store', level='WARNING'):
+            await self.process(initial['retry_at'])
+            task = self.store.task(initial['id'])
+            self.assertEqual((task['status'], task['total']), ('cancelled', 1))
+        self.assertNotIn('无关的主页缺项', task['message'])
+
+    async def test_merged_retry_does_not_carry_replaced_warning(self):
+        _, initial = await self.merged_warning_retry()
+        self.core.parse_issues = ['无关的主页缺项']
+        await self.process(initial['retry_at'])
+        task = self.store.task(initial['id'])
+        self.assertEqual((task['status'], task['total']), ('no_update', 0))
+        self.assertEqual(self.store.author('abc')['last_error'], '')
+
+    async def test_merged_retry_does_not_carry_warning_after_missing_evidence_resolves(self):
+        _, initial = await self.merged_warning_retry()
+        self.core.parse_issues = []
+        await self.process(initial['retry_at'])
+        task = self.store.task(initial['id'])
+        self.assertEqual((task['status'], task['total']), ('no_update', 0))
+        self.assertEqual(self.store.author('abc')['last_error'], '')
+
+    async def test_merged_retry_does_not_admit_posts_from_changed_homepage(self):
+        item, initial = await self.merged_warning_retry()
+        unrelated = {**item, 'id': '7000000000000000009'}
+        self.core.parse.return_value = [unrelated]
+        await self.process(initial['retry_at'])
+        task = self.store.task(initial['id'])
+        self.assertEqual((task['status'], task['total']), ('no_update', 0))
+        self.assertEqual(task['preview'], [item])
+        self.assertIsNone(self.store.work(unrelated['id']))
+        self.assertEqual(self.core.download_calls, 1)
+
+    async def test_fixed_batch_does_not_inherit_merged_warning_from_prior_author_outcome(self):
+        item, initial = await self.merged_warning_retry()
+        self.store.cancel_task(initial['id'])
+        self.assertIn('合并批次有作品缺少有效标识', self.store.author('abc')['last_error'])
+        task_id = self.new_check()
+        self.store.update_task(task_id, preview=[item])
+        await self.process(1400)
+        self.assertEqual(self.store.task(task_id)['status'], 'no_update')
+        self.assertEqual(self.store.author('abc')['last_error'], '')
+        self.assertEqual(self.core.download_calls, 1)
+
+    async def parsed_issue_retry(self, first, retry):
+        item, = await self.core.parse(None, None)
+        files = await self.core.download(item)
+        self.store.save_work(item, files)
+        old_id = self.new_check()
+        self.store.update_task(old_id, status='failed', preview=[item])
+        task_id = self.new_check()
+        self.assertEqual(self.store.requeue_task(old_id)['id'], task_id)
+
+        core = Core(self.root / 'data', self.root / 'media', egress_gateway=SimpleNamespace())
+        core.ready = True
+        core.parser = SimpleNamespace(handle_account=AsyncMock(
+            side_effect=[SimpleNamespace(data=first), SimpleNamespace(data=retry)]))
+        core.download = AsyncMock(side_effect=AssertionError('已保存作品不应再次下载'))
+        self.service.core = core
+        with patch.object(sys, 'path', [str(core.source), *sys.path]):
+            await self.process(1000)
+            initial = self.store.task(task_id, include_author_merge=True)
+            self.assertEqual(initial['status'], 'queued', initial['message'])
+            self.assertGreater(initial['retry_at'], 1000)
+            self.assertFalse(initial['author_merge_pending'])
+            self.assertEqual(initial['preview'], [item])
+            self.assertNotIn('author_merge_evidence', self.client.get(f'/api/tasks/{task_id}').json())
+
+            self.store = Store(self.root / 'data')
+            self.service = JobService(self.store, core, self.root / 'media')
+            await self.process(initial['retry_at'])
+
+        final = self.store.task(task_id, include_author_merge=True)
+        self.assertEqual(final['retry_at'], initial['retry_at'])
+        self.assertEqual(final['preview'], [item])
+        self.assertEqual(self.store.stats()['works'], 1)
+        self.assertEqual((self.root / 'media' / files[0]).read_bytes(), b'test-video')
+        core.download.assert_not_awaited()
+        return initial, final, core.parse_issues
+
+    async def test_parsed_issue_retry_does_not_treat_other_id_as_same_warning(self):
+        first = {'id': 7000000000000000008, 'type': '不支持'}
+        retry = {**first, 'id': '7000000000000000009'}
+        _, final, issues = await self.parsed_issue_retry([first], [retry])
+        self.assertEqual((final['status'], final['total']), ('no_update', 0))
+        self.assertIsNone(final['author_merge_evidence'])
+        self.assertEqual([issue.work_id for issue in issues], ['7000000000000000009'])
+
+    async def test_parsed_issue_retry_counts_same_id_once_across_duplicate_records(self):
+        first = {'id': '7000000000000000008', 'type': '不支持'}
+        duplicate = {**first, 'id': 7000000000000000008}
+        initial, final, issues = await self.parsed_issue_retry([first, duplicate], [duplicate, first, first])
+        self.assertEqual((initial['total'], final['total'], final['status']), (1, 1, 'cancelled'))
+        self.assertEqual([issue.work_id for issue in issues], ['7000000000000000008'] * 3)
+        self.assertIn('有作品缺少有效标识，或类型暂不支持', final['message'])
+
+    async def test_parsed_issue_retry_distinguishes_known_id_from_legacy_anonymous_evidence(self):
+        anonymous = {'id': 7e18, 'type': '不支持'}
+        known = {**anonymous, 'id': '7000000000000000000'}
+        _, final, _ = await self.parsed_issue_retry([anonymous], [known])
+        self.assertEqual((final['status'], final['total']), ('no_update', 0))
+
+    async def test_parsed_issue_retry_does_not_replace_known_id_with_anonymous_warning(self):
+        known = {'id': '7000000000000000008', 'type': '不支持'}
+        _, final, issues = await self.parsed_issue_retry([known], [{'type': '不支持'}])
+        self.assertEqual((final['status'], final['total']), ('no_update', 0))
+        self.assertEqual([issue.work_id for issue in issues], [None])
+
+    async def test_parsed_issue_retry_preserves_legacy_anonymous_counts(self):
+        anonymous = {'type': '不支持'}
+        initial, final, _ = await self.parsed_issue_retry([anonymous, None], [None, anonymous, anonymous])
+        legacy_key = hashlib.sha256('有作品缺少有效标识，或类型暂不支持'.encode()).hexdigest()
+        self.assertEqual(initial['author_merge_evidence']['issues'], {legacy_key: 2})
+        self.assertEqual((initial['total'], final['total'], final['status']), (2, 2, 'cancelled'))
+
+    async def test_parsed_issue_retry_preserves_malformed_type_ids_independent_of_order(self):
+        first = {'id': '7000000000000000008', 'type': ['畸形类型']}
+        second = {'id': '7000000000000000009'}
+        initial, final, issues = await self.parsed_issue_retry([first, second], [second, first])
+        self.assertEqual((initial['total'], final['total'], final['status']), (2, 2, 'cancelled'))
+        self.assertEqual([issue.work_id for issue in issues], [second['id'], first['id']])
+        self.assertEqual(final['author_merge_evidence'], initial['author_merge_evidence'])
+
+    async def initial_429(self, race=''):
+        item, = await self.core.parse(None, None)
+        late = {**item, 'id': '7000000000000000009'}
+        if race in ('merge', 'merged_paused'):
+            old_id = self.new_check()
+            self.store.update_task(old_id, status='failed', preview=[late])
+        task_id = self.new_check()
+        self.store.patch_author('abc', last_checked=500, last_error='上一任务的错误', last_result='上一任务的结果')
+        prior = self.store.author('abc')
+        update = self.store.update_task
+        applied = []
+        download = self.core.download
+        self.core.download = AsyncMock(side_effect=DownloadBlocked('合成 HTTP 429'))
+
+        def race_then_update(task_id, *args, **kwargs):
+            if kwargs.get('status') == 'rate_limited':
+                applied.append(race)
+                if race in ('merge', 'merged_paused'):
+                    self.assertEqual(self.store.requeue_task(old_id)['id'], task_id)
+                    if race == 'merged_paused':
+                        self.store.set_setting('queue_paused', True)
+                elif race == 'manual':
+                    self.store.pause_task(task_id)
+                elif race == 'cancel':
+                    self.store.cancel_task(task_id)
+            return update(task_id, *args, **kwargs)
+
+        with patch.object(self.store, 'update_task', race_then_update):
+            await self.process(1000)
+        self.assertEqual(applied, [race])
+        self.assertEqual(self.store.settings('queue_resume_at', 'queue_rate_limit_until'),
+                         {'queue_resume_at': 1300, 'queue_rate_limit_until': 1300})
+        task = self.store.task(task_id, include_author_merge=True)
+        self.assertEqual(task['retry_at'], 0)
+        return task, late['id'], prior, download
+
+    async def test_initial_429_late_merge_keeps_same_queued_successor(self):
+        task, late, prior, _ = await self.initial_429('merge')
+        self.assertEqual(task['status'], 'queued')
+        self.assertTrue(task['author_merge_pending'])
+        self.assertEqual({entry['id'] for entry in task['preview']}, {WORK_ID, late})
+        self.assertEqual(len(self.store.tasks()), 2)
+        self.assertEqual(self.store.author('abc'), prior)
+        with patch('app.main.time.time', return_value=1299):
+            self.assertFalse(await self.service.process_one())
+
+    async def test_initial_429_late_merge_keeps_global_pause(self):
+        task, late, prior, _ = await self.initial_429('merged_paused')
+        self.assertEqual((task['status'], task['pause_source']), ('paused', 'global'))
+        self.assertIn(late, {entry['id'] for entry in task['preview']})
+        self.assertEqual(self.store.author('abc'), prior)
+
+    async def test_initial_429_racing_manual_pause_does_not_publish_author_result(self):
+        task, _, prior, _ = await self.initial_429('manual')
+        self.assertEqual((task['status'], task['pause_source']), ('paused', 'manual'))
+        self.assertEqual(self.store.author('abc'), prior)
+
+    async def test_initial_429_racing_user_cancel_does_not_publish_author_result(self):
+        task, _, prior, _ = await self.initial_429('cancel')
+        self.assertEqual(task['status'], 'cancelled')
+        self.assertEqual(self.store.author('abc'), prior)
+
+    async def test_initial_429_after_cooldown_still_needs_individual_resume(self):
+        task, _, prior, download = await self.initial_429()
+        self.assertEqual((task['status'], task['pause_source']), ('rate_limited', 'rate_limit'))
+        author = self.store.author('abc')
+        self.assertNotEqual(author, prior)
+        self.assertIn('合成 HTTP 429', author['last_error'])
+        with patch('app.main.time.time', return_value=1300):
+            self.assertEqual(self.store.resume_queue(), [])
+            self.assertFalse(await self.service.process_one())
+            self.assertEqual(self.store.resume_task(task['id'])['status'], 'queued')
+        self.core.download = download
+        await self.process(1300)
+        self.assertEqual(self.store.task(task['id'])['status'], 'completed')
+
+    async def retry_failure_with_late_merge(self, *, automatic=True, pause='', error=RuntimeError):
+        saved, = await self.core.parse(None, None)
+        broken = {**saved, 'id': '7000000000000000008'}
+        late = {**saved, 'id': '7000000000000000009'}
+        self.core.parse = AsyncMock(return_value=[saved, broken])
+        download = self.core.download
+        attempts = []
+        first_pass = automatic
+
+        async def transfer(item):
+            attempts.append(item['id'])
+            if item['id'] == broken['id']:
+                if first_pass:
+                    raise RuntimeError('首次媒体错误')
+                raise error('本轮媒体错误')
+            return await download(item)
+
+        self.core.download = transfer
+        old_id = self.new_check()
+        self.store.update_task(old_id, status='failed', preview=[late])
+        successor_id = self.new_check()
+        at = 1000
+        if automatic:
+            await self.process(at)
+            initial = self.store.task(successor_id)
+            self.assertEqual((initial['status'], initial['completed']), ('queued', 1))
+            at = initial['retry_at']
+            self.assertGreater(at, 1000)
+            first_pass = False
+        prior = self.store.author('abc')
+        schedule = self.store.schedule_task_retry
+        merged = []
+
+        def merge_then_schedule(*args, **kwargs):
+            merged.append(self.store.requeue_task(old_id)['id'])
+            if pause == 'global':
+                self.store.set_setting('queue_paused', True)
+            elif pause == 'manual':
+                self.store.pause_task(successor_id)
+            return schedule(*args, **kwargs)
+
+        with patch.object(self.store, 'schedule_task_retry', merge_then_schedule):
+            await self.process(at)
+        self.assertEqual(merged, [successor_id])
+        return old_id, successor_id, at, late['id'], prior, download, attempts
+
+    async def test_failed_automatic_retry_keeps_only_same_successor_with_original_due(self):
+        old_id, task_id, due, late, prior, _, _ = await self.retry_failure_with_late_merge()
+        task = self.store.task(task_id, include_author_merge=True)
+        self.assertEqual((task['status'], task['retry_at'], task['completed']), ('queued', due, 1))
+        self.assertTrue(task['author_merge_pending'])
+        self.assertIn(late, {item['id'] for item in task['preview']})
+        self.assertEqual({task['id']: task['status'] for task in self.store.tasks()},
+                         {old_id: 'cancelled', task_id: 'queued'})
+        self.assertEqual(self.store.author('abc'), prior)
+        self.assertEqual(self.store.setting('queue_resume_at'), due + 120)
+
+    async def test_failed_automatic_retry_respects_global_pause_and_keeps_batch(self):
+        _, task_id, due, _, prior, _, _ = await self.retry_failure_with_late_merge(pause='global')
+        task = self.store.task(task_id)
+        self.assertEqual((task['status'], task['pause_source'], task['retry_at']), ('paused', 'global', due))
+        self.assertEqual(self.store.author('abc'), prior)
+        self.assertIn(task_id, self.store.resume_queue())
+        self.assertEqual(self.store.task(task_id)['status'], 'queued')
+
+    async def test_failed_automatic_retry_does_not_publish_outcome_after_manual_pause(self):
+        _, task_id, due, _, prior, _, _ = await self.retry_failure_with_late_merge(pause='manual')
+        task = self.store.task(task_id)
+        self.assertEqual((task['status'], task['pause_source'], task['retry_at']), ('paused', 'manual', due))
+        self.assertEqual(self.store.author('abc'), prior)
+
+    async def test_same_automatic_successor_finishes_late_work_without_resaving_media(self):
+        _, task_id, due, late, _, download, attempts = await self.retry_failure_with_late_merge()
+
+        async def transfer(item):
+            attempts.append(item['id'])
+            return await download(item)
+
+        self.core.download = transfer
+        file, = self.store.work(WORK_ID)['files']
+        path = self.root / 'media' / file
+        edited = b'already-saved-file-must-not-be-rewritten'
+        path.write_bytes(edited)
+        with patch.object(self.store, 'save_work', wraps=self.store.save_work) as save:
+            await self.process(due + 120)
+        task = self.store.task(task_id, include_author_merge=True)
+        self.assertEqual((task['status'], task['completed'], task['total']), ('completed', 3, 3))
+        self.assertFalse(task['author_merge_pending'])
+        self.assertEqual(attempts.count(WORK_ID), 1)
+        self.assertEqual(attempts.count(late), 1)
+        self.assertEqual({call.args[0]['id'] for call in save.call_args_list}, {'7000000000000000008', late})
+        self.assertEqual(save.call_count, 2)
+        self.assertEqual(path.read_bytes(), edited)
+        self.assertEqual(self.store.stats()['works'], 3)
+        self.assertEqual(self.store.author('abc')['last_error'], '')
+
+    async def test_late_merge_during_first_failure_does_not_spend_next_day_try(self):
+        _, task_id, at, _, prior, _, _ = await self.retry_failure_with_late_merge(automatic=False)
+        task = self.store.task(task_id, include_author_merge=True)
+        self.assertEqual((task['status'], task['retry_at'], task['completed']), ('queued', 0, 1))
+        self.assertTrue(task['author_merge_pending'])
+        self.assertEqual(self.store.author('abc'), prior)
+        retry_start = self.store.setting('queue_resume_at')
+        await self.process(retry_start)
+        scheduled = self.store.task(task_id)
+        self.assertEqual(scheduled['status'], 'queued')
+        self.assertGreater(scheduled['retry_at'], retry_start)
+        with self.assertLogs('app.store', level='WARNING'):
+            await self.process(scheduled['retry_at'])
+        final = self.store.task(task_id)
+        self.assertEqual((final['status'], final['retry_at']), ('cancelled', scheduled['retry_at']))
+        self.assertIn('本轮媒体错误', self.store.author('abc')['last_error'])
+
+    async def test_unexpected_download_failure_respects_late_automatic_merge(self):
+        _, task_id, due, late, prior, _, _ = await self.retry_failure_with_late_merge(error=ValueError)
+        task = self.store.task(task_id)
+        self.assertEqual((task['status'], task['retry_at']), ('queued', due))
+        self.assertIn(late, {item['id'] for item in task['preview']})
+        self.assertEqual(self.store.author('abc'), prior)
+
+    async def test_late_429_retry_keeps_queue_fenced_and_does_not_cancel_merged_batch(self):
+        _, task_id, due, _, prior, _, _ = await self.retry_failure_with_late_merge(error=DownloadBlocked)
+        task = self.store.task(task_id)
+        self.assertEqual((task['status'], task['retry_at']), ('queued', due))
+        self.assertEqual(self.store.settings('queue_resume_at', 'queue_rate_limit_until'),
+                         {'queue_resume_at': due + 300, 'queue_rate_limit_until': due + 300})
+        self.assertEqual(self.store.author('abc'), prior)
 
     async def test_completed_successor_reopens_to_recover_omitted_original(self):
         item, = await self.core.parse(None, None)

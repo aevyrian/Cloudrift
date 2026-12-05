@@ -1,11 +1,13 @@
 """Download queue execution, verified ingestion and subscription scheduling."""
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import secrets
 import sqlite3
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -19,7 +21,7 @@ from .blocking import finish_work, run_blocking
 from .comment_batch import CommentBatchService
 from .comment_browser import BrowserCommentService
 from .comments import CommentService
-from .core import DownloadBlocked, download_directory, normalize_input, verify_gallery_pages
+from .core import AuthorParseIssue, DownloadBlocked, download_directory, normalize_input, verify_gallery_pages
 from .disk_guard import DiskLowError
 from .legacy import (VIDEO, AuditFiles, audit_io, identical_legacy_copies, legacy_mount_identity,
                      recorded_downloads)
@@ -63,6 +65,23 @@ def safe_error(exc, store):
     if isinstance(exc, (ValueError, RuntimeError)):
         return safe_exception(exc, registry=store.secret_registry)
     return f"操作失败（{type(exc).__name__}），请检查 Cookie、网络和服务日志后重试"
+
+
+def _author_parse_issue_keys(issues):
+    keyed, seen = [], set()
+    for issue in issues:
+        if isinstance(issue, AuthorParseIssue) and issue.work_id is not None:
+            message = issue.message
+            key = 'id:' + hashlib.sha256(f'{issue.work_id}\0{message}'.encode()).hexdigest()
+            if key in seen:
+                continue
+            seen.add(key)
+        else:
+            message = issue.message if isinstance(issue, AuthorParseIssue) else issue
+            # Keep anonymous counts and the legacy preview hash separate from identified works.
+            key = hashlib.sha256(message.encode()).hexdigest()
+        keyed.append((message, key))
+    return keyed
 
 
 def subscription_target(url):
@@ -483,7 +502,8 @@ class JobService:
     def finish(self, task, is_update, **values):
         pause = (120 if is_update else 300) + secrets.randbelow(181) if task['kind'] == 'author' else 0
         if values['status'] == 'failed':
-            self.store.schedule_task_retry(task['id'], values['message'], values.get('completed'), pause_seconds=pause)
+            return self.store.schedule_task_retry(task['id'], values['message'], values.get('completed'), pause_seconds=pause,
+                                                  expected_author_batch=values.get('expected_author_batch'))
         elif values['status'] == 'cancelled':
             # The user action owns the terminal row and its delete version.
             if pause:
@@ -544,6 +564,8 @@ class JobService:
             if not current or current['status'] in {'cancelled', 'paused'}:
                 return True
             is_author = task['kind'] == 'author'
+            author_batch_state = ((current['preview'], current['author_merge_pending'], current['author_merge_evidence'])
+                                  if is_author else None)
             is_update = is_author and (await self.database(self.store.author_downloaded, task['link']))
             cooldown_recorded = False
             total = None
@@ -605,10 +627,27 @@ class JobService:
                     # Ordinary retries keep their original batch. A merged successor also keeps its fresh results.
                     fixed = bool(author_batch(current['preview']))
                     fresh = author_batch(items, target, strict=short_author)
+                    issues = _author_parse_issue_keys(parse_failures)
+                    sample = hashlib.sha256(json.dumps([target, sorted(fresh)]).encode()).hexdigest() if issues else None
                     while current and current['status'] in ACTIVE_TASKS:
                         previous_preview = current['preview']
                         merged = current['author_merge_pending']
-                        failures = [] if fixed or merged else parse_failures
+                        prior_evidence = current['author_merge_evidence']
+                        author_batch_state = previous_preview, merged, prior_evidence
+                        confirmed = issues
+                        if fixed and not merged:
+                            # Reconfirm only the prior merge's sample and recorded issue keys/counts.
+                            remaining = Counter()
+                            if prior_evidence and prior_evidence.get('sample') == sample:
+                                remaining.update(prior_evidence.get('issues', {}))
+                            confirmed = []
+                            for message, key in issues:
+                                if remaining[key] > 0:
+                                    confirmed.append((message, key))
+                                    remaining[key] -= 1
+                        failures = [message for message, _ in confirmed]
+                        evidence = ({'sample': sample, 'issues': dict(Counter(key for _, key in confirmed))}
+                                    if confirmed and (merged or prior_evidence) else None)
                         prior = author_batch(previous_preview, target, strict=short_author)
                         if not prior and (fixed or (short_author and author_batch(previous_preview))):
                             raise RuntimeError('原批次没有可核对的同博主作品')
@@ -623,9 +662,12 @@ class JobService:
                                     omitted.add(work_id)
                                 batch.append(chosen)
                         empty = not batch and not failures
+                        preview = previous_preview if empty else batch
                         if await self.database(self.store.update_task, task["id"], expected_statuses=ACTIVE_TASKS,
-                                                expected_author_batch=(previous_preview, merged),
-                                               preview=previous_preview if empty else batch):
+                                               expected_author_batch=author_batch_state, preview=preview,
+                                               author_merge_evidence=evidence):
+                            # Address refresh can mutate a work dict after the preview is committed.
+                            author_batch_state = [item.copy() for item in preview], False, evidence
                             items = batch
                             break
                         current = await self.database(self.store.task, task['id'], include_author_merge=True)
@@ -635,8 +677,6 @@ class JobService:
                         raise RuntimeError("未取得博主作品，请检查抖音登录状态（Cookie）、主页权限和网络")
                 else:
                     await self.database(self.store.update_task, task["id"], expected_statuses=ACTIVE_TASKS, preview=items)
-                # Address refresh may change a work dict while the persisted batch stays the same.
-                author_batch_state = ([item.copy() for item in items], False) if is_author else None
                 pending = []
                 for item, saved in zip(items, await self.audit_saved(items, author=is_author)):
                     if isinstance(saved, RuntimeError):
@@ -691,6 +731,8 @@ class JobService:
                                 failures.append(f"{item['id']}：{await run_blocking(safe_error, exc, self.store)}")
                                 continue
                             options = {'subscription_task_id': task['id']} if task.get('author_id') else {}
+                            if options and short_author:
+                                options['resolved_short_author'] = target
                             await self.database(self.store.save_work, transfer, files, **options)
                             completed += 1
                             await self.database(self.store.update_task, task["id"], expected_statuses=ACTIVE_TASKS,
@@ -719,7 +761,7 @@ class JobService:
                     summary += f"；{len(failures)} 个未完成：" + '；'.join(failures[:3])
                 finished = await self.database(self.finish, task, is_update, status=status, expected_author_batch=author_batch_state,
                                                completed=previous + completed, message=summary[:1500])
-                if (finished or failures) and task["author_id"] and (await self.database(self.store.author, task["author_id"])):
+                if finished and task["author_id"] and (await self.database(self.store.author, task["author_id"])):
                     name = items[0].get("nickname", "") if items else ""
                     values = {"last_checked": time.time(), "last_error": summary[:500] if failures else "",
                               "last_result": "" if failures else summary[:500]}
@@ -742,11 +784,14 @@ class JobService:
                     await finish_work(persist_cooldown())
                 message = failure_message(await run_blocking(safe_error, exc, self.store))
                 if task['retry_at']:
-                    await self.database(self.store.schedule_task_retry, task['id'], message)
+                    finished = await self.database(self.store.schedule_task_retry, task['id'], message,
+                                                   expected_author_batch=author_batch_state)
                 else:
                     message += "。任务已暂停，已保存内容保留。处理验证或等待后，可单独继续此任务。"
-                    await self.database(self.store.update_task, task["id"], status="rate_limited", expected_statuses=ACTIVE_TASKS, message=message)
-                if task["author_id"] and (await self.database(self.store.author, task["author_id"])):
+                    finished = await self.database(self.store.update_task, task["id"], status="rate_limited",
+                                                   expected_statuses=ACTIVE_TASKS, expected_author_batch=author_batch_state,
+                                                   message=message)
+                if finished and task["author_id"] and (await self.database(self.store.author, task["author_id"])):
                     await self.database(self.store.patch_author, task["author_id"], last_checked=time.time(),
                                         last_error=message, last_result="")
             except sqlite3.Error as exc:
@@ -756,8 +801,9 @@ class JobService:
                 await self.database(self._flush_disk_pause)
             except Exception as exc:
                 message = failure_message(await run_blocking(safe_error, exc, self.store))
-                await self.database(self.finish, task, is_update, status="failed", message=message)
-                if task["author_id"] and (await self.database(self.store.author, task["author_id"])):
+                finished = await self.database(self.finish, task, is_update, status="failed", message=message,
+                                               expected_author_batch=author_batch_state)
+                if finished and task["author_id"] and (await self.database(self.store.author, task["author_id"])):
                     await self.database(self.store.patch_author, task["author_id"], last_checked=time.time(),
                                         last_error=message, last_result="")
             finally:

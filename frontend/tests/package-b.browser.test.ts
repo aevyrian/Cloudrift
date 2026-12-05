@@ -345,6 +345,7 @@ test('package B through App on Chromium under production CSP', { timeout: 60_000
     await mobileNative.goto(base + '#/feed');
     const mobileTitle = mobileNative.locator('.b-stage-caption p');
     const title = await mobileTitle.textContent();
+    await mobileNative.getByRole('button', { name: '更多作品操作' }).click();
     await mobileNative.getByRole('button', { name: '全屏', exact: true }).click();
     await mobileNative.waitForFunction(() => document.fullscreenElement?.matches('.b-stage'));
     await mobileNative.keyboard.press('Control+k');
@@ -364,7 +365,7 @@ test('package B through App on Chromium under production CSP', { timeout: 60_000
     await mobile.goto(base + '#/feed');
     await mobile.locator('.b-stage video').waitFor();
     await mobile.waitForFunction(() => document.querySelector<HTMLVideoElement>('.b-stage video')?.videoHeight === 341);
-    assert.equal(await mobile.locator('.b-stage video').evaluate(node => getComputedStyle(node).objectFit), 'cover');
+    assert.equal(await mobile.locator('.b-stage video').evaluate(node => getComputedStyle(node).objectFit), 'contain');
     assert.equal(await mobile.locator('.b-stage').evaluate(stage => {
       const rect = (selector: string) => stage.querySelector(selector)!.getBoundingClientRect();
       const video = rect('video'), bounds = stage.getBoundingClientRect();
@@ -373,12 +374,15 @@ test('package B through App on Chromium under production CSP', { timeout: 60_000
         rect('.b-stage-caption').bottom <= rect('.b-scrub').top && corner === '50%';
     }), true);
     await capture(mobile, 'mobile-feed');
+    await mobile.getByRole('button', { name: '更多作品操作' }).click();
     await mobile.getByRole('button', { name: '站内沉浸', exact: true }).click();
     await mobile.getByText('站内沉浸 · 浏览器未进入全屏').waitFor();
     assert.equal(await mobile.evaluate(() => document.fullscreenElement), null);
     const touch = await mobile.context().newCDPSession(mobile);
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 175, y: 540 }] });
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 175, y: 355 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 175, y: 622 }] });
+    for (let i = 1; i <= 13; i++) await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: 175, y: 622 - i * 42 }],
+    });
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await mobile.locator('.b-stage').getByText('本地作品 2', { exact: true }).waitFor();
     await touch.detach();
@@ -403,7 +407,7 @@ test('package B through App on Chromium under production CSP', { timeout: 60_000
     await mobile.getByText('72 部本地作品', { exact: false }).waitFor();
     await capture(mobile, 'mobile-author');
     await mobile.locator('.b-tile').first().waitFor();
-    assert.equal(await mobile.locator('.b-gallery-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3);
+    assert.equal(await mobile.locator('.b-gallery-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2);
     assert.equal(await mobile.evaluate(() => document.querySelector('.view-scroll')!.scrollWidth <= document.querySelector('.view-scroll')!.clientWidth), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(await desktop.evaluate(() => (window as any).violations ?? []), []);

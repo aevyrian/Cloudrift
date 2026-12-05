@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FeatureContext, LocalWorkId } from '../contracts.ts';
 import { EmptyState } from '../../ui/index.ts';
 import type { ListState } from '../library/useCursorList.ts';
@@ -17,7 +17,10 @@ export function useWorkDetail(context: FeatureContext, id: LocalWorkId | undefin
     const abort = new AbortController();
     setResult({ key });
     void api.request<PlayableWork>('/api/works/' + encodeURIComponent(id), { signal: abort.signal }).then(
-      item => { if (!abort.signal.aborted && api.authGeneration() === context.authGeneration) setResult({ key, item }); },
+      item => {
+        // The authenticated endpoint can resolve a legacy alias to its canonical work ID.
+        if (!abort.signal.aborted && api.authGeneration() === context.authGeneration) setResult({ key, item });
+      },
       error => { if (!abort.signal.aborted) setResult({ key, error }); },
     );
     return () => abort.abort();
@@ -43,12 +46,13 @@ export function useSequence<T extends { id: string }>({
   blocked: boolean;
   scope: string;
 }) {
-  const ids = state.items.flatMap(item => toLocalWorkId(item.id) ?? []);
+  const ids = useMemo(() => state.items.flatMap(item => toLocalWorkId(item.id) ?? []), [state.items]);
   const index = current ? position ?? ids.indexOf(current) : -1;
   const [pending, setPending] = useState<{ id: LocalWorkId; scope: string; attempts: number }>();
   const hasPrevious = index > 0;
   const available = index >= 0 && index + 1 < ids.length;
-  const hasNext = available || Boolean(state.cursor && state.pageState !== 'end');
+  const hasMore = Boolean(state.cursor && state.pageState !== 'end');
+  const hasNext = available || hasMore;
   const canAdvance = Boolean(active && current && !blocked && pending && pending.id === current && pending.scope === scope);
 
   useEffect(() => {
@@ -80,5 +84,13 @@ export function useSequence<T extends { id: string }>({
   const message = (state.loading && pending) ? <span role="status">正在载入下一条…</span>
     : state.error ? <><p role="alert">{errorText(state.error)}</p> <button className="btn" type="button" onClick={() => void load()}>重试加载</button></>
     : state.pageState === 'index_pending' || state.pageState === 'scan_pending' ? <span role="status">{pageHint(state.pageState)}</span> : undefined;
-  return { onPrevious, onNext, hasPrevious, hasNext, message };
+  const cancelPending = () => setPending(undefined);
+  const selectIndex = (next: number) => {
+    if (!active || blocked || !ids[next] || next === index) return;
+    setPending(undefined);
+    onChange(ids[next], next);
+  };
+  const tailMessage = state.error ? <><p role="alert">{errorText(state.error)}</p>
+    <button className="btn" type="button" onClick={onNext}>重试加载</button></> : message;
+  return { onPrevious, onNext, cancelPending, hasPrevious, hasNext, message, tailMessage, ids, index, selectIndex, scope, hasMore };
 }

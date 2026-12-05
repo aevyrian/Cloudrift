@@ -10,6 +10,7 @@ const paths = {
   pause: 'M9 5v14m6-14v14', sound: 'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10',
   mute: 'M3 9h4l5-4v14l-5-4H3z M16 10l5 5m0-5-5 5', expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
   source: 'M14 4h6v6m0-6-8 8m6 1v7H4V6h7', up: 'm5 15 7-7 7 7', down: 'm5 9 7 7 7-7',
+  more: 'M5 12h.01M12 12h.01M19 12h.01', download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',
   chat: 'M4 4h16v12h-9l-5 4v-4H4z M8 9h8m-8 3h5', alert: 'M12 3 2 21h20Zm0 6v4m0 4h.01',
 };
 export type IconName = keyof typeof paths;
@@ -20,8 +21,8 @@ export function Icon({ name }: { readonly name: IconName }) {
 
 export function BrandMark() {
   return <svg className="brandmark" aria-hidden="true" focusable="false" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="8" fill="#ff365f" />
-    <path d="M13 8v16l12-8z" fill="#fff" /><path d="M8 10v12" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
+    <rect width="32" height="32" rx="8" fill="var(--accent)" />
+    <path d="M13 8v16l12-8z" fill="var(--accent-text)" /><path d="M8 10v12" stroke="var(--accent-text)" strokeWidth="2" strokeLinecap="round" />
   </svg>;
 }
 

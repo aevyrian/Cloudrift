@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -78,10 +80,14 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     ? { executablePath: process.env.CLOUDRIFT_CHROMIUM } : { channel: 'chrome' });
   t.after(() => browser.close());
 
-  async function open(hash: string, width: number, health?: { remaining: number; lowDisk: boolean }) {
+  async function open(hash: string, width: number, health?: { remaining: number; lowDisk: boolean }, sender = {
+    status: 206,
+    body: '// ==UserScript==\n// @version 8.7.6\n// ==/UserScript==\nwindow.syntheticSenderExecuted = true;\n',
+  }) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
     const calls: Call[] = [];
     const errors: string[] = [];
+    const senderHeaders: Record<string, string>[] = [];
     page.on('pageerror', error => errors.push(error.message));
     let truncated = false;
     let conflict = false;
@@ -100,6 +106,11 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       if (asset) return route.fulfill({ contentType: url.pathname.endsWith('.css') ? 'text/css' : 'application/javascript',
         body: typeof asset === 'string' ? asset : Buffer.from(asset) });
       if (url.pathname === '/favicon.ico') return route.fulfill({ status: 204 });
+      if (url.pathname === '/douyin-send.user.js') {
+        senderHeaders.push(await request.allHeaders());
+        return route.fulfill({ ...sender, contentType: 'application/javascript',
+          headers: sender.status === 206 ? { 'Content-Range': `bytes 0-${sender.body.length - 1}/${sender.body.length}` } : {} });
+      }
       const method = request.method(), path = url.pathname;
       if (path === '/api/comment-assets/' + assetId) return route.fulfill({
         contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=', 'base64'),
@@ -185,7 +196,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       if (path === '/api/auth/scoped-tokens' && method === 'POST') return json({ token: issued });
       return route.fulfill({ status: 404, json: { detail: '未配置的测试路由：' + path } });
     }
-    await page.route(origin + '/**', serve);
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin ? serve(route) : route.abort());
     await page.addInitScript(() => {
       document.addEventListener('securitypolicyviolation', e => document.documentElement.setAttribute('data-csp-violation', e.violatedDirective));
       Object.defineProperty(navigator, 'clipboard', { value: { async writeText(s: string) {
@@ -193,7 +204,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       } } });
     });
     await page.goto(origin + '/ui/#/' + hash);
-    return { page, calls, errors, truncate: () => { truncated = true; }, conflict: () => { conflict = true; } };
+    return { page, calls, errors, senderHeaders, truncate: () => { truncated = true; }, conflict: () => { conflict = true; } };
   }
 
   async function checkCsp(page: Page, errors: string[]) {
@@ -210,7 +221,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     for (const [remaining, lowDisk] of [[90, false], [0, true], [90, true]] as const) {
       const { page, calls } = await open('subscriptions', 1440, { remaining, lowDisk });
       try {
-        const warnings = page.locator('.sidebar .task-warnings');
+        const warnings = page.locator('.sidebar .task-warnings:visible');
         await warnings.getByText(remaining ? '429' : '低盘', { exact: true }).waitFor({ timeout: 4000 });
         assert.equal(await warnings.getByText('429', { exact: true }).count(), Number(remaining > 0));
         assert.equal(await warnings.getByText('低盘', { exact: true }).count(), Number(lowDisk));
@@ -224,6 +235,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     try {
       await page.getByRole('button', { name: /已确认第一条/ }).waitFor();
       const loaded = page.waitForResponse(res => res.url().includes('author_key='));
+      await page.getByRole('button', { name: /^筛选 ·/ }).click();
       await page.getByLabel('筛选已确认作者').selectOption(authorKey);
       await loaded;
       await page.getByRole('button', { name: /已确认第一条/ }).waitFor();
@@ -271,8 +283,11 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       await quickView.getByRole('button', { name: '完整工作台' }).click();
       await quickView.waitFor({ state: 'detached' });
       await page.getByText('合成失败说明').waitFor();
-      await page.getByRole('button', { name: '全局恢复 · 仅解除 global' }).click();
-      let dialog = page.getByRole('dialog');
+      const openAdvanced = () => page.getByRole('button', { name: '筛选与批量' }).click();
+      const advanced = page.getByRole('dialog', { name: '筛选与批量' });
+      await openAdvanced();
+      await advanced.getByRole('button', { name: '全局恢复 · 仅解除 global' }).click();
+      let dialog = page.getByRole('dialog', { name: '核对批量范围' });
       await dialog.getByText('只解除 global，不改变其他暂停来源。').waitFor();
       conflict();
       await dialog.getByRole('button', { name: '确认提交' }).click();
@@ -281,17 +296,18 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       await page.getByLabel('精确任务状态').selectOption('failed');
       assert.deepEqual(await page.getByLabel('条件批量操作').locator('option').allTextContents(), ['重试', '取消', '暂停', '恢复']);
       await page.getByRole('button', { name: '预览匹配任务' }).click();
-      dialog = page.getByRole('dialog');
       await dialog.getByText(/命中 1 条/).waitFor();
       await dialog.getByRole('button', { name: '确认提交' }).click();
       await page.getByText(/已提交 1 · 实际停止/).waitFor();
       assert.deepEqual(calls.filter(call => call.path === '/api/tasks/v2/batch').at(-1)?.body,
         { scope: 'filter', action: 'retry', items: [{ id: taskId, version: 4 }], preview_digest: digest });
       truncate();
-      await page.getByRole('button', { name: '预览匹配任务' }).click();
+      await openAdvanced();
+      await advanced.getByRole('button', { name: '预览匹配任务' }).click();
       await dialog.getByText(/超过 1000 条/).waitFor();
       assert.equal(await dialog.getByRole('button', { name: '确认提交' }).isDisabled(), true);
       await dialog.getByRole('button', { name: '关闭' }).click();
+      await advanced.getByRole('button', { name: '关闭' }).click();
       await page.getByLabel('选择本页').check();
       await page.getByRole('button', { name: '删除所选终态记录' }).click();
       await dialog.getByText(/不删已保存媒体/).waitFor();
@@ -301,6 +317,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
         { action: 'delete', ids: [taskId], expected_versions: { [taskId]: 4 }, terminal_only: true });
       await page.getByLabel('选择本页').check();
       await page.getByRole('button', { name: '取消并删除任务记录' }).filter({ visible: true }).click();
+      dialog = page.getByRole('dialog', { name: '取消并删除任务记录' });
       await dialog.getByText(/其中未结束 0 条/).waitFor();
       await dialog.getByRole('button', { name: '确认提交' }).click();
       await page.getByText(/已提交 1 · 实际停止/).waitFor();
@@ -391,7 +408,109 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     } finally { await page.close(); }
   });
 
-  await t.test('桌面和手机直接显示全部 32 项设置，不需要展开', async () => {
+  await t.test('CR-3 关于：从双端设置打开双版本、用法及原 Sender 更新入口', async () => {
+    const screenshots = process.env.CLOUDRIFT_ABOUT_SCREENSHOTS;
+    if (screenshots) await mkdir(screenshots, { recursive: true });
+    for (const width of [1440, 390]) {
+      const { page, calls, errors, senderHeaders } = await open('workbench', width);
+      try {
+        const playbackRead = page.waitForResponse(r => new URL(r.url()).pathname === '/api/settings', { timeout: 4000 });
+        if (width === 390) await page.getByRole('button', { name: '设置', exact: true }).click();
+        else await page.getByRole('link', { name: '设置', exact: true }).click();
+        await playbackRead;
+        assert.equal(senderHeaders.length, 0);
+        const trigger = page.getByRole('button', { name: '版本说明 / 关于', exact: true });
+        await trigger.waitFor({ timeout: 3000 });
+        const aboutStart = calls.length;
+        await trigger.click();
+        await page.waitForURL('**/#/settings?group=about');
+        const about = page.getByRole('region', { name: '版本说明 / 关于', exact: true });
+        await about.getByRole('heading', { level: 2, name: '版本说明 / 关于', exact: true }).waitFor();
+        const versions = about.getByRole('article', { name: '当前版本' });
+        await versions.getByText('1.5.0-test', { exact: true }).waitFor();
+        await versions.getByText('8.7.6', { exact: true }).waitFor({ timeout: 3000 });
+        assert.match(await versions.innerText(), /网站版本.*1\.5\.0-test.*Sender 版本（本站提供）.*8\.7\.6/s);
+        assert.doesNotMatch(await versions.innerText(), /1\.13\.13|\br3\b/);
+        assert.equal(await page.evaluate(() => Reflect.has(window, 'syntheticSenderExecuted')), false);
+        assert.equal(senderHeaders.length, 1);
+        assert.equal(senderHeaders[0]?.range, 'bytes=0-2047');
+        assert.equal(senderHeaders[0]?.authorization, undefined);
+        assert.equal(senderHeaders[0]?.cookie, undefined);
+        assert.equal(calls.slice(aboutStart).some(({ path }) => ['/api/settings', '/api/auth/scoped-tokens'].includes(path)), false);
+        const help = about.getByRole('article', { name: '快速使用' });
+        assert.match(await help.innerText(), /视频库.*下载队列.*订阅/s);
+        const notes = about.getByRole('article', { name: '更新说明' });
+        assert.match(await notes.innerText(), /CR-4.*CR-3.*CR-2.*CR-1/s);
+        assert.match(await notes.innerText(), /本地预览补封面.*保留已翻页的内容/s);
+        assert.doesNotMatch(await notes.innerText(), /已上线|修复上游遗漏/);
+        assert.equal(await about.locator('.primary').count(), 0);
+        assert.equal(await page.getByRole('navigation', { name: '主导航' }).getByText('版本说明 / 关于').count(), 0);
+        await checkCsp(page, errors);
+        if (screenshots) await page.screenshot({ path: join(screenshots, `about-${width}.png`) });
+        await help.getByRole('link', { name: '安装或更新浏览器助手' }).click();
+        await page.waitForURL('**/#/settings?group=security&item=sender_install');
+        const installer = page.getByRole('link', { name: '打开 Sender 安装脚本' });
+        await installer.waitFor();
+        assert.equal(await installer.getAttribute('href'), '/douyin-send.user.js');
+      } finally { await page.close(); }
+    }
+  });
+
+  await t.test('CR-3 关于：现有两种搜索可达，缩放等效宽度下内容不溢出', async () => {
+    const longVersion = '9.8.7-' + 'test'.repeat(24);
+    const { page, errors } = await open('settings', 1440, undefined, {
+      status: 200, body: `// ==UserScript==\r\n// @version ${longVersion}\r\n// ==/UserScript==\r\n${'// data\n'.repeat(500)}`,
+    });
+    try {
+      await page.getByRole('button', { name: '搜索 Ctrl K', exact: true }).waitFor({ timeout: 4000 });
+      await page.keyboard.press('Control+k');
+      const globalSearch = page.getByRole('combobox', { name: '搜索视频、博主、设置' });
+      await globalSearch.fill('关于', { timeout: 3000 });
+      await page.getByRole('option', { name: '版本说明 / 关于', exact: true }).click({ timeout: 3000 });
+      await page.waitForURL('**/#/settings?group=about');
+      const search = page.getByRole('searchbox', { name: '搜索设置项' });
+      await search.fill('版本号');
+      await page.getByRole('button', { name: '当前版本', exact: true }).click();
+      await page.waitForURL('**/#/settings?group=about&item=about_versions');
+      const versions = page.getByRole('article', { name: '当前版本' });
+      await page.waitForFunction(() => document.activeElement?.id === 'pc-setting-about_versions');
+      await versions.getByText(longVersion, { exact: true }).waitFor({ timeout: 3000 });
+      for (const width of [720, 320]) {
+        await page.setViewportSize({ width, height: 500 });
+        const about = page.getByRole('region', { name: '版本说明 / 关于', exact: true });
+        assert.equal(await about.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+        const visibleVersion = versions.getByText(longVersion, { exact: true });
+        assert.equal(await visibleVersion.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+        const update = about.getByRole('link', { name: '安装或更新浏览器助手' });
+        await update.scrollIntoViewIfNeeded();
+        assert.equal(await update.evaluate(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+        }), true);
+        await checkCsp(page, errors);
+      }
+    } finally { await page.close(); }
+  });
+
+  await t.test('CR-3 关于：脚本不可读或版本不合法时不猜测、不误显示脚本正文', async () => {
+    for (const sender of [
+      { status: 404, body: 'synthetic-private-path' },
+      { status: 200, body: '// ==UserScript==\n// @version /synthetic-private-path\n// ==/UserScript==\n// @version 8.7.6\n' },
+      { status: 200, body: '// ==UserScript==\n' + ' '.repeat(2100) + '\n// @version 8.7.6\n// ==/UserScript==\n' },
+    ]) {
+      const { page, errors } = await open('settings?group=about', 390, undefined, sender);
+      try {
+        const versions = page.getByRole('article', { name: '当前版本' });
+        await versions.getByText('1.5.0-test', { exact: true }).waitFor({ timeout: 3000 });
+        await versions.getByText('暂无法读取', { exact: true }).waitFor({ timeout: 3000 });
+        assert.doesNotMatch(await versions.innerText(), /synthetic-private-path|8\.7\.6/);
+        assert.equal(await page.getByRole('link', { name: '安装或更新浏览器助手' }).isVisible(), true);
+        await checkCsp(page, errors);
+      } finally { await page.close(); }
+    }
+  });
+
+  await t.test('桌面和手机直接显示全部 35 项设置，不需要展开', async () => {
     const groups = [
       ['播放与手势', 8, ['loop', 'gallery_swipe', 'transcode']],
       ['下载设置', 6, ['download_concurrency', 'request_delay_seconds', 'download_rules']],
@@ -400,11 +519,13 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       ['安全与浏览器助手', 4, ['sender_install', 'logout']],
       ['存储与诊断', 4, ['diagnostics']],
       ['外观与快捷键', 6, ['dense', 'motion', 'reset_device']],
+      ['版本说明 / 关于', 3, []],
     ] as const;
     for (const width of [1440, 390]) {
       const { page, errors } = await open('settings', width);
       try {
-        const nav = page.getByRole('navigation', { name: '七组设置' });
+        const nav = page.getByRole('navigation', { name: '设置分组' });
+        await nav.waitFor({ timeout: 4000 });
         for (const [name, count, formerlyHidden] of groups) {
           await nav.getByRole('button', { name, exact: true }).click();
           const group = page.getByRole('region', { name, exact: true });
@@ -419,10 +540,10 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
     }
   });
 
-  await t.test('手机七组设置、旧词搜索精确落位、Cookie 标题交接、Sender 明文只出现一次', async () => {
+  await t.test('手机设置分组、旧词搜索精确落位、Cookie 标题交接、Sender 明文只出现一次', async () => {
     const { page, calls, errors } = await open('settings', 390);
     try {
-      assert.equal(await page.getByRole('navigation', { name: '七组设置' }).getByRole('button').count(), 7);
+      assert.equal(await page.getByRole('navigation', { name: '设置分组' }).getByRole('button').count(), 8);
       const search = page.getByRole('searchbox', { name: '搜索设置项' });
       await search.fill('下载并发');
       await page.getByRole('button', { name: '同时下载的文件数', exact: true }).click();
@@ -441,7 +562,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
       await page.getByRole('button', { name: '返回分组' }).click();
       await page.waitForFunction(() => document.querySelector<HTMLInputElement>('.pc-settings-search')?.value === '下载并发');
       await page.getByRole('button', { name: '清除', exact: true }).click();
-      await page.getByRole('navigation', { name: '七组设置' }).getByRole('button', { name: '安全与浏览器助手' }).click();
+      await page.getByRole('navigation', { name: '设置分组' }).getByRole('button', { name: '安全与浏览器助手' }).click();
       await page.getByText(/只读前缀/).waitFor();
       assert.equal(await page.getByText('不应回显的列表字段').count(), 0);
       await page.getByRole('textbox', { name: 'Sender 令牌名称' }).fill('临时测试');

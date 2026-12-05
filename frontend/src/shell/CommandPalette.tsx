@@ -23,8 +23,11 @@ const aliases = {
 const shortcuts: readonly CommandResult[] = [
   ...primaryRoutes.map(name => ({ id: name, group: 'navigation' as const, label: routeLabels[name], aliases: aliases[name], route: section(name) })),
   { id: 'settings', group: 'navigation', label: '设置', route: section('settings') },
-  { id: 'workbench', group: 'tasks', label: '进入工作台', aliases: ['任务', '查看任务'], route: section('workbench') },
-  { id: 'download', group: 'tasks', label: '下载队列', aliases: ['添加下载', '暂停队列', '删除任务', '取消任务'], route: section('workbench', { tab: 'downloads' }) },
+  { id: 'workbench', group: 'tasks', label: '进入工作台', aliases: ['任务', '查看任务', '下载'], route: section('workbench') },
+  { id: 'download', group: 'tasks', label: '下载队列', aliases: ['添加下载', '下载链接', '作品下载'], route: section('workbench', { tab: 'downloads' }) },
+  { id: 'download-advanced', group: 'tasks', label: '下载筛选与批量',
+    aliases: ['精确任务状态', '暂停队列', '全局暂停', '批量任务', '删除任务', '取消任务'],
+    route: section('workbench', { tab: 'advanced' }) },
   { id: 'follow', group: 'tasks', label: '追更进度', aliases: ['订阅任务', '补齐'], route: section('workbench', { tab: 'follow' }) },
   { id: 'comments', group: 'tasks', label: '批量补评论', aliases: ['评论任务', '继续补评论', '停止评论'], route: section('workbench', { tab: 'comments' }) },
   ...settingGroups.map(group => ({

@@ -1,17 +1,19 @@
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode, RefObject } from 'react';
 import { toLocalWorkId, toPlatformWorkId } from '../contracts.ts';
 import type { FeatureContext, ShellPresentation } from '../contracts.ts';
-import { EmptyState, Icon, IconButton } from '../../ui/index.ts';
+import { Drawer, Icon, IconButton, Skeleton } from '../../ui/index.ts';
 import { errorText } from '../library/model.ts';
 import { goToAuthor } from '../library/Gallery.tsx';
 import { updateWorkFavorite, useFavoriteOverrides } from '../favorites/workState.ts';
 import { updateDevicePreferences, useDevicePreferences } from '../settings/preferences.ts';
 import type { Preferences } from '../settings/preferences.ts';
+import { TaskQuickView } from '../workbench/Workbench.tsx';
 import { ImageAsset, VideoAsset } from './MediaAsset.tsx';
 import { requestStageFullscreen, stageIsFullscreen, workManifest } from './model.ts';
 import type { PlayableWork, PlaybackResume } from './model.ts';
+import { SnapStage, useCompactStage } from './SnapStage.tsx';
 import './player.css';
 
 interface StageProps {
@@ -27,15 +29,27 @@ interface StageProps {
   setPresentation: (mode: ShellPresentation) => void;
   onPrevious: () => void;
   onNext: () => void;
+  cancelPending?: () => void;
   hasPrevious: boolean;
   hasNext: boolean;
+  hasMore: boolean;
+  tailMessage?: ReactNode;
+  ids: readonly string[];
+  index: number;
+  scope: string;
+  selectIndex: (index: number) => void;
   initialResume?: { position?: PlaybackResume; item: number };
   saveAuthorResume?: (value: { position?: PlaybackResume; item: number }) => void;
 }
 
 export function Stage(props: StageProps) {
-  const { context, active, activePanel, work, message, onClose, setPresentation, onPrevious, onNext, hasPrevious, hasNext } = props;
+  const { context, active, activePanel, work, message, setPresentation, onPrevious, onNext, hasPrevious, hasNext } = props;
   const node = useRef<HTMLElement>(null);
+  const detailsId = useId();
+  const compact = useCompactStage();
+  const [details, setDetails] = useState(false);
+  const [showDownloads, setShowDownloads] = useState(false);
+  const [more, setMore] = useState(false);
   const [native, setNative] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const initiallyUnsupported = typeof document.documentElement.requestFullscreen !== 'function' || document.fullscreenEnabled === false;
@@ -68,10 +82,11 @@ export function Stage(props: StageProps) {
       freshness.current++;
       if (stageIsFullscreen(node.current, document)) void document.exitFullscreen().catch(() => {});
       setImmersive(false);
+      setMore(false);
       return;
     }
-    setPresentation(immersive || onClose ? 'immersive' : 'normal');
-  }, [immersive, active, onClose, setPresentation]);
+    setPresentation(immersive ? 'immersive' : 'normal');
+  }, [immersive, active, setPresentation]);
 
   async function toggleFullscreen(forceSystem = false) {
     const element = node.current;
@@ -104,9 +119,9 @@ export function Stage(props: StageProps) {
   }, [active, inFullscreen]);
 
   useEffect(() => {
-    if (!active || activePanel) return;
+    if (!active || activePanel || more) return;
     const keydown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
       const full = stageIsFullscreen(node.current, document);
       if (!full && !immersive && (!nativeExit.current || performance.now() - nativeExit.current >= 350)) return;
       if (full && !event.repeat) void toggleFullscreen();
@@ -116,10 +131,23 @@ export function Stage(props: StageProps) {
     };
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  }, [active, activePanel, immersive, context]);
+  }, [active, activePanel, immersive, context, more]);
 
-  return <section ref={node} className={'b-stage' + (immersive ? ' b-stage--immersive' : '')} aria-label="作品播放器"
-    data-presentation={native ? 'fullscreen' : immersive ? 'immersive' : 'normal'}>
+  const stageBody = (visible: boolean) => <>
+    {work ? <StageWork key={work.id + ':' + context.authGeneration + ':' + (props.historyIndex ?? '')} {...props}
+      work={work} wheel={wheel} enabled={active && visible && !activePanel && !more} compact={compact}
+      more={more} setMore={setMore} fullscreen={inFullscreen} toggleFullscreen={() => void toggleFullscreen()}
+      fullLabel={prefs.fullscreen === 'immersive' || initiallyUnsupported ? '站内沉浸' : '全屏'} prefs={prefs} />
+      : <div className="b-stage-empty">{message ?? <Skeleton variant="card" label="正在加载作品…" />}</div>}
+    {!work && <div className="b-stage-steps b-stage-steps--empty">
+      <button type="button" className="btn" disabled={!hasPrevious} onClick={onPrevious}>上一条</button>
+      <button type="button" className="btn" disabled={!hasNext} onClick={onNext}>下一条</button>
+    </div>}
+  </>;
+  const panel = details && !compact && !inFullscreen;
+  return <section ref={node} className={'b-stage' + (immersive ? ' b-stage--immersive' : '')}
+    aria-label="作品播放器" data-presentation={native ? 'fullscreen' : immersive ? 'immersive' : 'normal'}
+    data-cr5-compact={compact || undefined}>
     {!inFullscreen && props.chrome}
     <div className="b-stage-full-controls">
       {inFullscreen && <button type="button" ref={exitButton} className="btn b-full-toggle" onClick={() => void toggleFullscreen()}>
@@ -127,21 +155,40 @@ export function Stage(props: StageProps) {
       </button>}
       {immersive && <span className="b-stage-mode-label" role="status">站内沉浸 · 浏览器未进入全屏</span>}
     </div>
-    {work ? <StageWork key={work.id + ':' + context.authGeneration + ':' + (props.historyIndex ?? '')} {...props} work={work} wheel={wheel}
-      enabled={active} fullscreen={inFullscreen} toggleFullscreen={() => void toggleFullscreen()}
-      fullLabel={prefs.fullscreen === 'immersive' || initiallyUnsupported ? '站内沉浸' : '全屏'}
-      prefs={prefs} />
-      : <div className="b-stage-empty">{message ?? <EmptyState title="正在加载作品…" />}</div>}
-    {!work && <div className="b-stage-steps b-stage-steps--empty">
-      <button type="button" className="btn" disabled={!hasPrevious} onClick={onPrevious}>上一条</button>
-      <button type="button" className="btn" disabled={!hasNext} onClick={onNext}>下一条</button>
-    </div>}
+    {!compact && !inFullscreen && <button type="button" className="btn cr5-theater-toggle"
+      aria-expanded={panel} aria-controls={detailsId} onClick={() => setDetails(value => !value)}>
+      <Icon name="queue" />{panel ? '收起详情' : '作品详情'}
+    </button>}
+    <div className={'cr5-theater' + (panel ? ' cr5-theater--panel' : '')}>
+      <div className="cr5-theater-screen">
+        <SnapStage compact={compact} ids={props.ids} index={props.index} scope={props.scope} active={active}
+          blocked={Boolean(activePanel || more)} onSelect={props.selectIndex} onTail={onNext} onTailCancel={props.cancelPending}
+          tail={compact && props.hasMore ? <div className="cr5-snap-tail">
+            <Skeleton variant="card" />
+            <div>{props.tailMessage ?? <button className="btn" type="button" onClick={onNext}>继续载入</button>}</div>
+          </div> : undefined}>{stageBody}</SnapStage>
+      </div>
+      <aside id={detailsId} className="cr5-theater-panel" aria-label="作品详情与下载" hidden={!panel}>
+        {panel && <>
+        <div className="pc-segments" role="group" aria-label="剧场面板">
+          <button type="button" className="chip" aria-pressed={!showDownloads} onClick={() => setShowDownloads(false)}>作品详情</button>
+          <button type="button" className="chip" aria-pressed={showDownloads} onClick={() => setShowDownloads(true)}>最近下载</button>
+        </div>
+        {showDownloads ? active && <TaskQuickView context={context} onClose={() => setDetails(false)} compact /> : <>
+          <h2>作品详情</h2>
+          {work?.author && <p>@{work.author}</p>}
+          <p>{work?.description || '暂无作品说明'}</p>
+        </>}
+        </>}
+      </aside>
+    </div>
   </section>;
 }
 
 function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious, hasNext, enabled, fullscreen, toggleFullscreen,
-  fullLabel, prefs, initialResume, saveAuthorResume, message, wheel }: StageProps & {
+  fullLabel, prefs, initialResume, saveAuthorResume, message, wheel, compact, more, setMore }: StageProps & {
   work: PlayableWork; enabled: boolean; fullscreen: boolean; toggleFullscreen: () => void; fullLabel: string;
+  compact: boolean; more: boolean; setMore: (open: boolean) => void;
   prefs: Preferences; wheel: RefObject<{ at: number; moved: number }>;
 }) {
   const manifest = workManifest(work);
@@ -172,7 +219,8 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
     if (!enabled || activePanel || !prefs.hotkeys) return;
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
-        (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true],dialog'))) return;
+        document.querySelector('dialog[open]') ||
+        (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),video,audio,dialog,[role=slider],[role=spinbutton],[role=combobox]'))) return;
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
         stepWork(event.key === 'ArrowUp' ? -1 : 1);
@@ -187,7 +235,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
   }, [enabled, activePanel, prefs.hotkeys, hasNext, hasPrevious, isAlbum, onNext, onPrevious, manifest.length]);
 
   function begin(event: PointerEvent) {
-    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    if (event.pointerType === 'mouse' || !event.isPrimary || (compact && !isAlbum)) return;
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
     const target = event.target as Element;
     try { target.setPointerCapture?.(event.pointerId); } catch { /* A canceled pointer no longer owns capture. */ }
@@ -197,7 +245,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
     gesture.current = undefined;
     if (!start || start.id !== event.pointerId || !enabled || activePanel || document.hidden) return;
     const x = event.clientX - start.x, y = event.clientY - start.y;
-    if (Math.abs(y) > 50 && Math.abs(y) > Math.abs(x) * 1.25) {
+    if (!compact && Math.abs(y) > 50 && Math.abs(y) > Math.abs(x) * 1.25) {
       suppressClick.current = performance.now() + 350;
       stepWork(y < 0 ? 1 : -1);
     } else if (isAlbum && prefs.gallery_swipe && Math.abs(x) > 42 && Math.abs(x) > Math.abs(y) * 1.2) {
@@ -226,7 +274,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
     <div className={'b-media-zone' + (isAlbum ? ' b-media-zone--album' : '')}
       onPointerDown={begin} onPointerUp={end} onPointerCancel={() => { gesture.current = undefined; }}
       onWheel={event => {
-        if (!enabled || activePanel || event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        if (compact || !enabled || activePanel || event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
         const now = performance.now();
         if (wheel.current.at && now - wheel.current.at < 420) return;
         wheel.current.moved += (event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 350 : 1) * event.deltaY;
@@ -240,7 +288,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
       }}>
       {!item && <div className="b-stage-notice" role="alert">这条作品没有可播放的本地媒体。</div>}
       {item?.kind === 'image' && <ImageAsset key={item.index} context={context} workId={work.id} item={item} active={enabled} />}
-      {item?.kind === 'video' && <VideoAsset key={item.index} context={context} workId={work.id} item={item} active={enabled} prefs={prefs}
+      {item?.kind === 'video' && <VideoAsset key={item.index} context={context} workId={work.id} item={item} active={enabled} releaseWhenInactive={compact} prefs={prefs}
         initialResume={page === initialResume?.item ? initialResume.position : undefined}
         onPosition={value => { position.current = value; }} onEnded={() => {
           if (prefs.auto_next && !prefs.loop && !isAlbum && !activePanel && enabled && !document.hidden && hasNext) onNext();
@@ -254,7 +302,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
     </div>
     <div className="b-stage-rail" aria-label="作品操作">
       <div className="b-stage-actions">
-        <IconButton className="b-stage-round b-stage-owner" label="打开博主主页" icon="people" disabled={!id} onClick={openAuthor} />
+        {!compact && <IconButton className="b-stage-round b-stage-owner" label="打开博主主页" icon="people" disabled={!id} onClick={openAuthor} />}
         <div className="b-stage-action">
           <IconButton className="b-stage-round" label={favorite ? '取消收藏' : '收藏作品'} icon="heart" aria-pressed={favorite}
             disabled={!id || saved?.pending} onClick={() => {
@@ -266,15 +314,24 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
           <IconButton className="b-stage-round" label="展开评论" icon="chat" disabled={!id} aria-haspopup="dialog"
             onClick={() => { if (id) context.openComments(id); }} /><span>评论</span>
         </div>
-        {original && <a className="iconbtn b-stage-round b-stage-original" href={original} target="_blank" rel="noreferrer"
+        {!compact && original && <a className="iconbtn b-stage-round b-stage-original" href={original} target="_blank" rel="noreferrer"
           aria-label="抖音原作" title="抖音原作"><Icon name="source" /></a>}
-        {!fullscreen && <IconButton className="b-stage-round" label={fullLabel} icon="expand" onClick={toggleFullscreen} />}
+        {!compact && !fullscreen && <IconButton className="b-stage-round" label={fullLabel} icon="expand" onClick={toggleFullscreen} />}
+        {compact && <IconButton className="b-stage-round" label="更多作品操作" icon="more" aria-haspopup="dialog" onClick={() => setMore(true)} />}
       </div>
       <div className="b-stage-steps">
-        <IconButton className="b-stage-round b-stage-step" label="上一条" icon="up" disabled={!hasPrevious} onClick={() => stepWork(-1)} />
+        {!compact && <IconButton className="b-stage-round b-stage-step" label="上一条" icon="up" disabled={!hasPrevious} onClick={() => stepWork(-1)} />}
         <IconButton className="b-stage-round b-stage-step" label="下一条" icon="down" disabled={!hasNext} onClick={() => stepWork(1)} />
       </div>
     </div>
+    {more && <Drawer title="作品操作" onClose={() => setMore(false)}>
+      <div className="pc-stack">
+        <button className="btn" type="button" disabled={!id} onClick={() => { setMore(false); openAuthor(); }}>打开博主主页</button>
+        {original && <a className="btn" href={original} target="_blank" rel="noreferrer">抖音原作</a>}
+        {!fullscreen && <button className="btn" type="button" onClick={() => { setMore(false); toggleFullscreen(); }}>{fullLabel}</button>}
+        <button className="btn" type="button" disabled={!hasPrevious} onClick={() => { setMore(false); onPrevious(); }}>上一条</button>
+      </div>
+    </Drawer>}
     {message && <div className="b-stage-paging">{message}</div>}
   </>;
 }

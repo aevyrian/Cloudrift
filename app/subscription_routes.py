@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from .media_routes import signed_media
 from .redaction import redact_text
+from .subscription_cover import subscription_video_preview_url
 from .subscription_store import list_favorite_authors, list_subscription_feed
 
 
@@ -38,8 +39,12 @@ def register_subscription_routes(app, store, authorize, auth_seed):
     ):
         result = page(list_subscription_feed, author_key=author_key, cursor=cursor, limit=limit)
         for item in result['items']:
-            item['cover'] = signed_asset(principal, item['work_id'], item.pop('cover_index'))
+            cover_index = item.pop('cover_index')
+            cover = signed_asset(principal, item['work_id'], cover_index)
+            item['cover'] = {**cover, 'index': cover_index} if cover is not None else None
             item['playback'] = signed_asset(principal, item['work_id'], item.pop('playback_index'), playback=True)
+            if item['playback'] is not None:
+                item['video_preview_url'] = subscription_video_preview_url(item['work_id'])
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/subscriptions/authors', dependencies=[Depends(authorize)])

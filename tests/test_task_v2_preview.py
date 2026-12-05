@@ -78,6 +78,35 @@ class TaskV2PreviewTests(unittest.TestCase):
         self.assertFalse(other['not_modified'])
         self.assertEqual(other['total'], 1)
 
+    def test_download_groups_apply_before_pagination_and_to_frozen_previews(self):
+        expected = {
+            'ongoing': {'queued', 'downloading', 'paused'},
+            'completed': {'completed', 'no_update'},
+            'failed': {'failed', 'interrupted'},
+        }
+        all_status = set().union(*expected.values(), {'cancelled'})
+        for status in sorted(all_status):
+            task = self.task(status)
+            self.store.update_task(task['id'], status=status)
+        for group, statuses in expected.items():
+            with self.subTest(group=group):
+                filters = {'status_group': group, 'limit': 1}
+                first = self.client.get('/api/tasks/v2', params=filters).json()
+                self.assertEqual(first['total'], len(statuses))
+                actual = {first['items'][0]['status']}
+                offset = first['next_offset']
+                while offset is not None:
+                    page = self.client.get('/api/tasks/v2', params=filters | {'offset': offset}).json()
+                    actual.add(page['items'][0]['status'])
+                    offset = page['next_offset']
+                self.assertEqual(actual, statuses)
+                snapshot = self.preview('retry', filter={'status_group': group})
+                self.assertEqual(snapshot['total_matched'], len(statuses))
+                self.assertEqual({row['status'] for row in snapshot['items']}, statuses & expected['failed'])
+        self.assertEqual(self.client.get('/api/tasks/v2', params={'status_group': 'invalid'}).status_code, 422)
+        final = self.client.get('/api/tasks/v2', params={'status_group': 'failed', 'bucket': 'history', 'status': 'interrupted'}).json()
+        self.assertEqual((final['total'], final['items'][0]['status']), (1, 'interrupted'))
+
     def test_rate_limited_task_remains_paused_after_cooldown_deadline(self):
         task = self.task('rate-limited')
         self.store.update_task(task['id'], status='rate_limited')
