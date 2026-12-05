@@ -151,6 +151,7 @@ test('production subscription cover cards on Chromium', { timeout: 90000 }, asyn
       const { page, errors, card } = await open(viewport);
       try {
         for (const [i, width, height] of [[0, 16384, 96], [1, 96, 16384], [6, 16384, 96]]) {
+          await card(i).scrollIntoViewIfNeeded();
           const dimensions = await card(i).locator('img').evaluate(async img => {
             await img.decode();
             return [img.naturalWidth, img.naturalHeight];
@@ -170,7 +171,8 @@ test('production subscription cover cards on Chromium', { timeout: 90000 }, asyn
             return { card: rect(card), well: bounds, image: img ? rect(img) : null,
               fit: img ? getComputedStyle(img).objectFit : null, position: img ? getComputedStyle(img).position : null,
               offsetParent: img?.offsetParent === well,
-              visibleNeighbor: [2, 7].includes(i) && y < innerHeight - 60
+              visibleNeighbor: [2, 7].includes(i) && y >= 0 && y < innerHeight - 60
+                && y > (document.querySelector('.bar')?.getBoundingClientRect().bottom ?? 0)
                 ? document.elementFromPoint(x, y)?.closest('.pc-feed-card') === card : true,
               clip: getComputedStyle(well).overflow,
             };

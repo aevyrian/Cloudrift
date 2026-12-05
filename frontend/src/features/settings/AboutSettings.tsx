@@ -63,9 +63,10 @@ export function AboutHelp() {
 }
 
 export function AboutChanges() {
-  return <ul className="pc-clean-list pc-stack pc-tight" role="list">
-    <li><strong>CR-1</strong>　追更下载补跑沿用原任务批次，只补待处理作品，保留已下载文件。</li>
-    <li><strong>CR-2</strong>　提交下载、检查博主更新或重试后，可从回执打开对应任务。暂停时不提示会自动补跑。</li>
-    <li><strong>CR-3</strong>　订阅新作品保持卡片比例，已入库视频可尝试使用本地预览补封面。新旧列表不能衔接时保留已翻页的内容，并提示刷新。设置增加版本说明、快速用法和原有助手更新入口的指引。</li>
+  return <ul className="pc-clean-list pc-stack pc-about-changes" role="list">
+    <li><strong>CR-4</strong><span>统一视频库、订阅、任务和设置的浅色与深色外观。窄屏保留主导航，设置按类别分组，原有播放与管理入口不变。</span></li>
+    <li><strong>CR-3</strong><span>订阅新作品保持卡片比例，已入库视频可尝试使用本地预览补封面。新旧列表不能衔接时保留已翻页的内容，并提示刷新。设置增加版本说明、快速用法和原有助手更新入口的指引。</span></li>
+    <li><strong>CR-2</strong><span>提交下载、检查博主更新或重试后，可从回执打开对应任务。暂停时不提示会自动补跑。</span></li>
+    <li><strong>CR-1</strong><span>追更下载补跑沿用原任务批次，只补待处理作品，保留已下载文件。</span></li>
   </ul>;
 }

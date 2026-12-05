@@ -190,7 +190,7 @@ async function checkShell(setupPage, checkAuthorHome) {
   const desktopNav = desktop.getByRole('navigation', { name: '主导航' });
   await desktopNav.getByRole('link', { name: '视频库' }).waitFor();
   assert.deepEqual(await desktopNav.getByRole('link').allTextContents(), ['刷视频', '视频库', '历史', '收藏', '订阅']);
-  assert.equal(await desktop.locator('.sidebar').evaluate(el => el.getBoundingClientRect().width), 160);
+  assert.equal(await desktop.locator('.sidebar').evaluate(el => el.getBoundingClientRect().width), 208);
   await desktop.screenshot({ path: fileURLToPath(new URL('desktop-1440x900.png', artifacts)) });
 
   const search = desktop.getByRole('button', { name: '搜索 Ctrl K', exact: true });

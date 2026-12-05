@@ -10,15 +10,15 @@
 .surface--dialog, .surface--command { justify-content: center; padding: 12px; }
 .surface--dialog { align-items: center; }
 .surface--command { align-items: flex-start; padding-top: clamp(12px, 11dvh, 100px); }
-.surface--dialog .surface-frame, .surface--command .surface-frame { width: min(530px, 100%); max-height: 100%; border-radius: 13px; }
-.drawer-top { display: flex; align-items: center; gap: 7px; padding: 10px 12px; min-height: 56px; border-bottom: 1px solid var(--line); }
+.surface--dialog .surface-frame, .surface--command .surface-frame { width: min(528px, 100%); max-height: 100%; border-radius: var(--radius-sheet); }
+.drawer-top { display: flex; align-items: center; gap: 8px; padding: 8px 16px; min-height: 56px; border-bottom: 1px solid var(--line); }
 .drawer-top h2 { font-size: 16px; }
-.drawer-body { flex: 1; overflow: auto; padding: 0 12px 15px; overscroll-behavior: contain; }
+.drawer-body { flex: 1; overflow: auto; padding: 0 16px 16px; overscroll-behavior: contain; }
 .task-panel-placeholder { display: grid; gap: 12px; justify-items: start; padding-block: 14px; }
 .command-top .field { border: 0; background: transparent; width: 100%; outline-offset: -2px; }
 .cmd-list { overflow: auto; padding: 4px 6px; overscroll-behavior: contain; }
 .cmd-group { padding: 5px 8px 0; font-size: 12px; color: var(--muted); }
-.cmd-item { width: 100%; text-align: left; display: flex; align-items: center; gap: 9px; padding: 8px; border-radius: 6px; min-height: 45px; cursor: pointer; }
+.cmd-item { width: 100%; text-align: left; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: var(--radius-control); min-height: 44px; cursor: pointer; }
 .cmd-item[aria-selected=true], .cmd-item:hover { background: var(--fill); color: var(--accent); }
 .cmd-description { max-width: 30%; color: var(--muted); }
 .cmd-foot, .cmd-status { padding: 7px 12px; font-size: 12px; color: var(--muted); }
@@ -39,7 +39,7 @@
 .toast--error { border-color: var(--bad); }
 @media (max-width: 768px) {
   .surface--drawer { align-items: flex-end; }
-  .surface--drawer .surface-frame { width: 100%; height: min(84%, 650px); border-radius: 12px 12px 0 0; animation: rise-in .18s ease-out; }
+  .surface--drawer .surface-frame { width: 100%; height: min(84%, 650px); border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; animation: rise-in .18s ease-out; }
   .surface--drawer.surface--full .surface-frame { height: calc(100% - env(safe-area-inset-top)); }
   @keyframes rise-in { from { transform: translateY(100%); } }
   .surface--command { padding: max(12px, env(safe-area-inset-top)) max(9px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(9px, env(safe-area-inset-left)); }

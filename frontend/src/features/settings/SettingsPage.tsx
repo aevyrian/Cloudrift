@@ -153,7 +153,8 @@ function SettingRow({ row, context, prefs, panel, marked }: { row: Setting; cont
       updateDevicePreferences({ theme, dense, motion, hotkeys });
       context.showToast({ message: '已恢复本机外观与快捷键默认值。' });
     }}>恢复外观与快捷键</button> : null;
-  return <article className="pc-setting-row" id={key === 'cookie_sync' ? undefined : 'pc-setting-' + key} tabIndex={-1}
+  return <article className={'pc-setting-row' + (key in deviceDefaults ? ' pc-setting-row--device' : '')}
+    id={key === 'cookie_sync' ? undefined : 'pc-setting-' + key} tabIndex={-1}
     data-setting-match={marked || undefined} aria-labelledby={headingId}>
     <div><h3 id={headingId}>{row.label}</h3><p className="muted">{row.description}</p></div>
     {body && <div className="pc-setting-body">{body}</div>}

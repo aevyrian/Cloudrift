@@ -403,7 +403,7 @@ test('package B through App on Chromium under production CSP', { timeout: 60_000
     await mobile.getByText('72 部本地作品', { exact: false }).waitFor();
     await capture(mobile, 'mobile-author');
     await mobile.locator('.b-tile').first().waitFor();
-    assert.equal(await mobile.locator('.b-gallery-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3);
+    assert.equal(await mobile.locator('.b-gallery-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2);
     assert.equal(await mobile.evaluate(() => document.querySelector('.view-scroll')!.scrollWidth <= document.querySelector('.view-scroll')!.clientWidth), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(await desktop.evaluate(() => (window as any).violations ?? []), []);

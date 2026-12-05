@@ -99,7 +99,9 @@ function TaskState({ task }: { task: Task }) {
   const message = taskDisplayMessage(task, deadline);
   return <div className="pc-stack pc-tight">
     <div className="pc-tools">
-      <span className={'pc-tag pc-state--' + task.display_bucket}>{task.disk_blocked ? '低盘等待' : task.display_label || statuses[task.status] || '未知状态'}</span>
+      <span className={'pc-tag pc-state--' + task.display_bucket} data-task-state={task.disk_blocked ? 'disk-low' : task.status}>
+        {task.disk_blocked ? '低盘等待' : task.display_label || statuses[task.status] || '未知状态'}
+      </span>
       {task.pause_source && <span className="muted">来源 · {pauseLabels[task.pause_source] ?? '未知'}</span>}
       {task.task_reason && reasonLabels[task.task_reason] && <span className="muted">{reasonLabels[task.task_reason]}</span>}
       {deadline !== undefined && <span className="muted">预计 {dateLabel(deadline)}</span>}
@@ -274,7 +276,7 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
         </div>
         <p className="muted">全局操作与当前筛选无关，不解除手动、限流、配置或旧来源的暂停。</p>
       </section>
-      <div className="pc-tools" aria-label="任务状态桶">
+      <div className="pc-segments" role="group" aria-label="任务状态桶">
         <button className="chip" type="button" aria-pressed={!bucket} onClick={() => update(() => setBucket(undefined))}>全部</button>
         {Object.entries(buckets).map(([value, label]) => <button className="chip" type="button" key={value} aria-pressed={bucket === value}
           onClick={() => update(() => setBucket(value as Bucket))}>{label}{page ? ' · ' + page.bucket_counts[value as Bucket] : ''}</button>)}
@@ -328,7 +330,9 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
         </p>)}
       </section>}
       <div className="pc-list">{list.map(task => <article className="pc-record pc-task" key={task.id}>
-        <input type="checkbox" checked={selected.has(task.id)} aria-label={'选择 ' + taskTitle(task)} onChange={() => toggle(task)} />
+        <label className="pc-task-select">
+          <input type="checkbox" checked={selected.has(task.id)} aria-label={'选择 ' + taskTitle(task)} onChange={() => toggle(task)} />
+        </label>
         <div className="pc-stack pc-tight"><strong className="pc-wrap">{taskTitle(task)}</strong>
           <span className="small muted">{task.kind === 'author' ? '博主／追更' : '作品／合集'} · {dateLabel(task.updated_at || task.created_at)}</span>
           <TaskState task={task} /></div>

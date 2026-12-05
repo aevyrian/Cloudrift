@@ -54,10 +54,12 @@ export function Sidebar({ active }: { readonly active: Route['name'] }) {
     <a className="brand" href={routeHref(section('feed'))} aria-label="Cloudrift 刷视频"
       onClick={event => follow(event, () => context.navigate(section('feed')))}><BrandMark />Cloudrift</a>
     <nav className="nav-list" aria-label="主导航">
+      <span className="nav-caption" aria-hidden="true">浏览</span>
       {primaryRoutes.map(name => <a className="nav-btn" key={name} href={routeHref(section(name))} aria-current={name === active ? 'page' : undefined}
         onClick={event => follow(event, () => context.navigate(section(name)))}><Icon name={icons[name]} /><span>{routeLabels[name]}</span></a>)}
     </nav>
-    <div className="nav-foot">
+    <nav className="nav-foot" aria-label="工具">
+      <span className="nav-caption" aria-hidden="true">工具</span>
       <button className="nav-btn" type="button" onClick={context.openCommand} aria-keyshortcuts="Control+k Meta+k">
         <Icon name="search" /><span>搜索</span><kbd>Ctrl K</kbd>
       </button>
@@ -66,7 +68,7 @@ export function Sidebar({ active }: { readonly active: Route['name'] }) {
       </button>
       <a className="nav-btn" href={routeHref(section('settings'))} aria-current={active === 'settings' ? 'page' : undefined}
         onClick={event => follow(event, () => context.navigate(section('settings')))}><Icon name="gear" /><span>设置</span></a>
-    </div>
+    </nav>
   </aside>;
 }
 

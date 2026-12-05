@@ -20,8 +20,8 @@ export function Icon({ name }: { readonly name: IconName }) {
 
 export function BrandMark() {
   return <svg className="brandmark" aria-hidden="true" focusable="false" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="8" fill="#ff365f" />
-    <path d="M13 8v16l12-8z" fill="#fff" /><path d="M8 10v12" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
+    <rect width="32" height="32" rx="8" fill="var(--accent)" />
+    <path d="M13 8v16l12-8z" fill="var(--accent-text)" /><path d="M8 10v12" stroke="var(--accent-text)" strokeWidth="2" strokeLinecap="round" />
   </svg>;
 }
 

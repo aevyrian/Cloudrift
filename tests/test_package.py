@@ -101,6 +101,33 @@ class PackageTests(unittest.TestCase):
                 self.assertIn(b"Evil0ctal", zipped.read("licenses/NOTICE-evil0ctal.txt"))
             self.assertEqual((dist / "douyin-send.user.js").read_bytes(), files["userscripts/douyin-send.user.js"])
 
+    def test_source_zip_whitelists_only_named_cr4_docs_and_screenshots(self):
+        published = {
+            "README.zh-CN.md": b"# Cloudrift\n",
+            "docs/VERSIONS.md": b"# Version tree\n",
+            "docs/screenshots/cr4-desktop-library.png": b"desktop screenshot fixture",
+            "docs/screenshots/cr4-mobile-subscriptions.png": b"mobile screenshot fixture",
+        }
+        excluded = {
+            "README.fr.md",
+            "docs/extra.md",
+            "docs/screenshots/extra.png",
+            "docs/screenshots/cr4-draft.png",
+            "docs/screenshots/private/preview.png",
+            "docs/screenshots/cr4-mobile-subscriptions.png.bak",
+        }
+        extra = [(name, "100644", value) for name, value in published.items()]
+        extra += [(name, "100644", b"not for release") for name in sorted(excluded)]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sha, _ = self.make_snapshot(root, extra=extra)
+            archive = root / "source.zip"
+            source_zip(archive, checkout_snapshot(root, sha))
+            with zipfile.ZipFile(archive) as zipped:
+                self.assertEqual(set(zipped.namelist()) & (published.keys() | excluded), set(published))
+                for name, value in published.items():
+                    self.assertEqual(zipped.read(name), value)
+
     def test_default_image_path_refuses_to_assemble_without_dockerfile(self):
         from tools.package_image import main
         with tempfile.TemporaryDirectory() as folder:

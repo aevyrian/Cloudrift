@@ -170,7 +170,7 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
   return <>
     <Header title="订阅" />
     <section className="pc-page pc-stack">
-      <div className="pc-tools" aria-label="订阅视图">
+      <div className="pc-segments pc-segments--subscription" role="group" aria-label="订阅视图">
         <button type="button" className="chip" aria-pressed={!management} onClick={() => select('feed')}>新作品</button>
         <button type="button" className="chip" aria-pressed={management} onClick={() => select('authors')}>博主管理</button>
       </div>

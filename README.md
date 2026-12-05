@@ -1,108 +1,80 @@
-# 抖音收藏库
+# Cloudrift
 
-抖音收藏库（Cloudrift）是由 aevyrian 维护的独立项目，仓库为 [aevyrian/Cloudrift](https://github.com/aevyrian/Cloudrift)。它基于 [JoeanAmier/TikTokDownloader](https://github.com/JoeanAmier/TikTokDownloader) 的下载核心，提供中文网页、下载队列、按需订阅和抖音收藏库助手，用于下载喜欢的抖音作品并在自己的媒体库浏览视频、图集和实况。
+English · [简体中文](README.zh-CN.md)
 
-下载核心随项目保存在 `vendor/TikTokDownloader/`；上游署名与 GPL-3.0 许可保留，见 [第三方说明](THIRD_PARTY_NOTICES.md) 和 [LICENSE](LICENSE)。项目结构及现有部署迁移分别见 [架构说明](docs/architecture.md) 和 [迁移说明](docs/migration.md)。
+**A self-hosted Douyin media library.** Save individual posts or an author's work, choose which creators to check for updates, and play the videos, galleries, and Live Photos you've saved.
 
-## 能做什么
+[Quick start](#quick-start) · [Install Sender](#install-sender) · [Version tree](docs/VERSIONS.md)
 
-- 保存单个作品或博主现有作品，显示真实任务状态、进度、失败原因、重试与画质确认。
-- 下载页固定使用 **A · 沉浸列表**，保留搜索、筛选、详情和原有操作，不再提供布局选择。
-- 作者首次下载结束后随机休息5～8分钟，已有作者更新结束后随机休息2～5分钟；按顺序继续，重启保留等待时间。失败或取消也会等待，已有完整作品核对后跳过。
-- 普通下载仅执行一次。主动追更可选3天、7天、月、季度、年；北京时间08–18点错峰，历史博主不会自动成为订阅。1.3.0升级时已有博主的周期统一为季度，保留原启停状态，之后可单独修改。
-- 在作品库随机浏览、搜索、收藏、刷视频和翻图集。普通视频进入时自动播放，播完接着播放下一条；每次打开网站默认开启声音，可手动关闭。浏览器限制有声自动播放时需点击画面播放。收藏支持作品和博主，订阅可星标置前。
-- 任务支持单个及当前筛选结果的批量重试、取消、删除；无需二次确认，删除仅移除记录，已下载媒体和断点文件保留。
-- 支持单项暂停/继续与全队列暂停/继续；全局暂停时新任务也保持暂停，继续保留原冷却时间。全屏作品流支持上下滚动、触摸与方向键切换，使用可用原画并保持比例。
-- 通过脚本猫等油猴管理器安装抖音收藏库助手，从抖音网页发送当前作品或博主；下载按钮仅下载一次，爱心用于订阅。同次打开面板时切换作者复用订阅查询，重新打开会刷新其他设备的改动。
-- 助手在面板关闭时也记录实际浏览的作品链接，网站“历史”按时间展示；断网时先暂存在助手中，连接恢复后重试。仅记录启用后的浏览，后台标签预加载不算观看。
-- 作品数优先复用当前页面资料；额外查询采用未登录的独立会话，不使用已配置的抖音 Cookie，平台限制可能使数量暂不可用。
-- 对选择的作品手动保存评论和回复，在本地阅读支持的评论图片，并可导出 JSON、CSV 或含附件的 ZIP；不自动采集全部作品，旧作品须有可信原作编号。
-- 评论默认使用助手和已绑定的小号浏览器。设置的“评论账号分流”自动复用视频下载账号作为大号；粘贴不同小号的 Cookie 后即可看到绑定结果。小号 Cookie 仅用于本次识别身份，不保存原文；浏览器补抓仍须登录这个小号。绑定后保持暂停，手动解除也不会自动开始；大号浏览器与后台大号必须每次显式选择，不按订阅猜测关注关系，也不自动换号。
-- 首次补抓请在指定浏览器打开评论区；楼中楼须手动展开一组回复以取得真实模板。账号变化、可见验证或不明访问错误会停止；受阻状态持久保存，需用户处理后手动解除暂停、重新开始。已有评论、图片与导出保留，默认不全库回填。
-- 在“下载”页添加下载；在“设置 → 下载设置”标题右侧点击“更新 Cookie”，由助手读取当前浏览器登录状态后自动关闭临时抖音页，结果仅显示在设置中并约2秒后隐藏。同步优先暂停当前下载并更新登录信息，完成后自动继续；用户主动暂停的任务保持暂停，失败保留原配置。状态旁显示可读取到的本人昵称/抖音号；清除须点击按钮并确认。首次需允许助手读取抖音 Cookie。
-- 旧媒体目录可只读接入，不搬迁或改名。可靠匹配到的完整旧作品直接跳过；多份旧文件无法确认归属时，按真实作品编号单独保存一份，保留旧档。索引未完成或旧库不可用时停止并提示处理。
+## What you can do
 
-## 安装
+- **Save and play media.** Search and bookmark your library, browse a continuous video feed, and play originals or compatible copies when available.
+- **Follow authors on your terms.** Set an update schedule or check manually. A one-time download does not start a subscription.
+- **Manage the download queue.** See progress, open the exact task from its receipt, and pause, resume, or retry. Deleting task records does not delete saved media.
+- **Keep a local archive.** With the companion script, record browsing history. Save comments and replies for selected works and export the saved snapshots as JSON, CSV, or ZIP.
+- **Reuse an existing collection.** Attach a legacy media directory read-only without moving or renaming its files.
 
-当前 Docker 运行时面向 **Linux amd64**，可部署在支持 Docker Compose 的 NAS 或 Linux 主机。首次无缓存构建需要联网下载 Python 基础镜像、依赖、FFmpeg 和驱动；公开源码包不包含离线缓存，也不等同于已构建的镜像。
+Real downloads depend on Douyin access, the work's permissions, and platform changes. Saved comments are local snapshots, not a live mirror.
 
-```bash
-git clone https://github.com/aevyrian/Cloudrift.git Cloudrift
-cd Cloudrift
-cp .env.example .env
+## Screenshots
+
+These are captures of the CR-4 web preview with synthetic demo data. They don't show a live Douyin account or a native Apple app.
+
+**Desktop library · light theme · 1440 px**
+
+![Cloudrift desktop library in light mode](docs/screenshots/cr4-desktop-library.png)
+
+**Mobile subscriptions · dark theme · 390 px**
+
+![Cloudrift mobile subscriptions in dark mode](docs/screenshots/cr4-mobile-subscriptions.png)
+
+## Quick start
+
+Run the commands from the root of a fresh checkout or an extracted source tree. In both cases, open `http://localhost:8090` and create an administrator key at first launch. To queue a download, configure your own Douyin session in Settings if needed, then paste a share link in **Tasks → Download Queue**. Finished works appear in the library.
+
+### Docker Compose
+
+Use Docker with Compose v2 and a Linux amd64 runtime. The first uncached build needs internet access for the base images and dependencies. Build this checkout from source. The historical v1.3.6 image is not the CR-4 preview.
+
+```sh
+test -e .env || cp .env.example .env
 docker compose up -d --build
+docker compose ps
 ```
 
-打开 `http://127.0.0.1:8090`：
+Compose binds to loopback by default and keeps app data in `./data` and downloads in `./media`. Once startup completes, `curl --fail --silent --show-error http://localhost:8090/health` should report `status: ok` in the JSON response. Stop with `docker compose down` without deleting data. For an upgrade, back up your configuration and data, keep the existing mounts, and read the [migration notes](docs/migration.md).
 
-1. 首次进入时设置管理员密钥。管理员密钥需 6–20 位，至少包含一个大写英文字母、一个小写英文字母和一个特殊符号（英文标点），数字可选，不含空白。以后用管理员密钥登录。
-2. 在设置中填写自己的抖音 Cookie，或安装助手后点击“一键同步抖音 Cookie”；按需要选择自动下载或逐任务确认画质。
-3. 粘贴作品分享内容或博主页链接；到“下载”查看任务，保存后到“作品库”观看。
-4. 如需网页发送，在网站设置页安装 抖音收藏库助手，签发独立 Sender 令牌，将它和网站地址填入助手。
+### Local run without Docker
 
-密钥和 Cookie 仅在自己的部署中配置，不要写入 Git、脚本源码或公开问题反馈。网站用于可信局域网；不要把带有个人媒体与登录信息的实例直接暴露到公网。
+Use a Linux shell with Python 3.12, Node.js 24 with npm, and FFmpeg/ffprobe on `PATH` for media processing. A fresh install needs internet access for dependencies. Build the frontend first so the API serves the current UI.
 
-### 已发行的旧版镜像
-
-当前源码为 1.4.10 试用版，请按上面的步骤自行构建。现有 [Docker Hub](https://hub.docker.com/r/aevyrian/cloudrift)、[GHCR](https://github.com/users/aevyrian/packages/container/package/cloudrift) 和 [v1.3.6 Release](https://github.com/aevyrian/Cloudrift/releases/tag/v1.3.6) 仍是 1.3.6，不包含此版本的历史和评论功能。
-
-如需使用 1.3.6 镜像，请使用 v1.3.6 Release 自带的源码包与 Compose 文件，按该版本包内 README 操作；不要将旧镜像重新标记为 1.4.0。已有部署先阅读 [迁移说明](docs/migration.md)，保留原 `.env` 和挂载。
-
-## 数据和升级
-
-| 主机目录 | 容器位置 | 内容 |
-| --- | --- | --- |
-| `APP_DATA_DIR`，默认 `./data` | `/data` | 配置、SQLite、任务记录、浏览历史、离线评论附件、索引和播放缓存 |
-| `APP_MEDIA_DIR`，默认 `./media` | `/media` | 新下载的媒体 |
-| 可选 `APP_LEGACY_DIR` | `/legacy`，只读 | 需要接入的旧媒体目录 |
-
-`.env.example` 提供通用路径。`APP_TOKEN` 或 `APP_TOKEN_FILE` 仅用于新库预设管理员密钥。两者留空时在网页上设置密钥，初始化完成前请勿开放未受保护的访问。配置 `APP_DATA_KEY` 或 `APP_DATA_KEY_FILE` 可加密保存 Cookie 和代理设置。备份数据时须另存数据密钥。Compose 默认仅绑定回环地址。远程访问应走 TLS 反代，并仅将实际反代地址加到 `APP_TRUSTED_PROXY_CIDRS`。不要把不同部署指向同一份 SQLite 数据目录。
-
-升级前备份自己的 `.env`、Compose 与 `data/`，媒体另按原有备份方式保存。保留数据目录与媒体路径，再运行：
-
-```bash
-git pull --ff-only
-docker compose up -d --build
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+npm ci --prefix frontend
+npm run build --prefix frontend
+APP_DATA=./data APP_MEDIA=./media python -m uvicorn app.main:make_app --factory --host localhost --port 8090 --no-access-log --no-proxy-headers
 ```
 
-停止使用 `docker compose down`，不要加 `-v`，不要删除或清理数据目录。更换磁盘只修改挂载路径不会迁移文件；原文件需由你按已有备份和迁移方案处理。升级后旧版助手必须重新配对独立的 Sender 令牌。
+Use a separate data directory for each instance. Stop the local server with Ctrl+C. Keep it on loopback for local use. For remote access, use a trusted HTTPS reverse proxy and don't expose an uninitialized instance.
 
-## 接入旧媒体
+## Install Sender
 
-NAS/Linux 的 `.env` 中填写自己的旧目录，并启用覆盖配置：
+1. Install a trusted userscript manager such as ScriptCat. In Cloudrift, open **Settings → Security & Browser Helper → Install or update the browser helper** and open the script served by your own instance. The source is [`userscripts/douyin-send.user.js`](userscripts/douyin-send.user.js).
+2. In the same Settings group, issue a dedicated **Sender token**. In Sender's connection settings, enter your instance's origin (scheme, host, and port if needed, without a path) and the new token. Do not use the administrator key as the Sender token.
+3. Approve connections only to the instance you trust. Keep keys and session cookies out of source files, screenshots, and issue reports. If a Sender token is exposed, revoke or rotate it in Settings and pair again.
+4. Open a Douyin work or author page and use Sender to submit a one-time download or explicitly enable updates.
 
-```dotenv
-APP_LEGACY_DIR=/你的旧媒体目录
-COMPOSE_FILE=docker-compose.yml:docker-compose.legacy.yml
-```
+**Settings → About** shows the script version your instance serves. Check the userscript manager for the version actually installed in your browser.
 
-重建后，旧目录通过 `/legacy:ro` 读取，索引保存到 `data/`。若希望新下载仍写到同一媒体根，将 `APP_MEDIA_DIR` 设置为该目录，网站下载目录保留 `/media`。它不会增加额外 Cloudrift 目录，也不会自动搬动原文件。
+## Architecture
 
-只接受单个 Compose 文件的部署界面，需要自行合并所用覆盖配置到主文件，保留 `/data`、可写 `/media` 和只读 `/legacy` 的对应关系。更新仅替换本项目容器，不使用会清除项目数据的“清理”。
+| Component | Role |
+| --- | --- |
+| [`frontend/`](frontend/) | React and Vite web UI. The built assets are served by the backend. |
+| [`app/`](app/) | FastAPI service, download and subscription workers, local SQLite state, and media delivery. |
+| [`userscripts/`](userscripts/) | Optional Sender integration from Douyin pages to your instance. |
+| [`vendor/TikTokDownloader/`](vendor/TikTokDownloader/) | Bundled upstream download core and local adaptations. No separate checkout is needed. |
 
-## 播放与可选核显
-
-浏览器不兼容的 HEVC 等视频会在观看时生成 H.264/AAC 副本，最长边为 1920；原文件和原分辨率保留。缓存位于 `data/playback-cache/`，默认上限 20 GB；首次准备仍需等待，不保证所有编码都能直接播放。
-
-Intel 核显可选用 `docker-compose.vaapi.yml`，接入自己的 `/dev/dri/renderD128`；与旧库配置一起使用时合并相应覆盖文件。无需开启高权限。硬件转换不可用时会回退软件转换；已开始输出的流失败后可能需要点“重试播放”。
-
-## 开发与源码包
-
-开发使用 Python 3.12 和 Node.js 22 或更新版本。先创建虚拟环境，再安装包括测试客户端的开发依赖：
-
-```bash
-python -m venv .venv
-# Linux/macOS: source .venv/bin/activate
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v
-node tests/test_userscript.mjs
-node tests/test_task_view.mjs
-python tools/package_image.py --source-only
-```
-
-评论、回复及图片的实际可保存范围受平台权限、验证码与接口变化影响；本地保存内容是累计快照，不保证与线上完全一致。1.4.0 已在一套 NAS 完成程序升级、健康状态、界面和中断任务恢复核对；真实评论采集、长期运行与其他硬件仍需实际试用。
-
-测试使用临时目录与合成数据。任务页已做桌面、手机、筛选、详情及不写下载队列的检查；这些结果不代表真实新下载、所有旧媒体编码或所有 NAS 硬件均已验证。下载能力仍受 Cookie、作品权限和平台接口变化影响，不保证最高画质或无水印。
-
-源码打包与镜像工具见 [tools/README.md](tools/README.md)。公开源码包按清单选择代码、合成测试、部署文件和第三方许可，排除运行数据、凭据、工作记录、备份与离线缓存。当前版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+Cloudrift is an independent GPL-3.0 project. See the [license](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md), [packaging notes](tools/README.md), and [changelog](CHANGELOG.md).

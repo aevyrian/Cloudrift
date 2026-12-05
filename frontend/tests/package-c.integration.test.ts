@@ -434,7 +434,7 @@ test('包 C 加入真实外壳后的双端交互与 CSP', async t => {
         const help = about.getByRole('article', { name: '快速使用' });
         assert.match(await help.innerText(), /视频库.*下载队列.*订阅/s);
         const notes = about.getByRole('article', { name: '更新说明' });
-        assert.match(await notes.innerText(), /CR-1.*CR-2.*CR-3/s);
+        assert.match(await notes.innerText(), /CR-4.*CR-3.*CR-2.*CR-1/s);
         assert.match(await notes.innerText(), /本地预览补封面.*保留已翻页的内容/s);
         assert.doesNotMatch(await notes.innerText(), /已上线|修复上游遗漏/);
         assert.equal(await about.locator('.primary').count(), 0);
