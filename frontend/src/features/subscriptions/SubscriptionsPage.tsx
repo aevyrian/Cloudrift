@@ -1,32 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { section, toAuthorIdentity, toLocalWorkId, validateMediaUrl } from '../contracts.ts';
+import { section, toAuthorIdentity, toLocalWorkId } from '../contracts.ts';
 import type { FeatureContext, PageSlotProps } from '../contracts.ts';
 import { Dialog, EmptyState, Icon } from '../../ui/index.ts';
 import { dateLabel, errorText, useAction } from '../settings/shared.ts';
 import { CommentBatch } from '../comments/CommentBatch.tsx';
 import { TaskReceipt } from '../workbench/TaskReceipt.tsx';
+import { FeedCard } from './FeedCard.tsx';
 import { feedPath, findManagementAuthor, frequencies, frequencyOf, mergeFeed } from './model.ts';
 import type { Author, CursorPage, FeedWork } from './model.ts';
 
-function coverUrl(work: FeedWork, origin: string) {
-  if (!work.cover) return undefined;
-  try {
-    const url = validateMediaUrl(work.cover.url, origin);
-    return url.startsWith('/api/media/' + work.work_id + '/') ? url : undefined;
-  } catch { return undefined; }
-}
-function FeedCard({ work, origin, play }: { work: FeedWork; origin: string; play(): void }) {
-  const cover = coverUrl(work, origin);
-  const [failed, setFailed] = useState<string>();
-  return <button type="button" className="pc-feed-card" data-work-id={work.work_id} onClick={play}>
-    <span className="pc-cover">{cover && failed !== cover
-      ? <img src={cover} loading="lazy" alt="" onError={() => setFailed(cover)} />
-      : <><Icon name={work.image_count ? 'grid' : 'play'} /><span>{work.image_count ? '图集' : '视频'}</span></>}</span>
-    <strong>{work.title || '未命名作品'}</strong><span className="muted">{work.author_name || '未署名'}</span>
-    <span className="small muted">入库 {dateLabel(work.ingested_at)}</span>
-  </button>;
-}
+const initialFeed = {
+  scope: '', items: [] as FeedWork[], cursor: null as string | null,
+  error: '', loading: true, refreshAvailable: false,
+};
 
 export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
   const { Header, context, route, active } = props;
@@ -39,12 +26,15 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
   const [authorLoading, setAuthorLoading] = useState(true);
   const [watermarks, setWatermarks] = useState<Author[]>([]);
   const [watermarkError, setWatermarkError] = useState('');
-  const [items, setItems] = useState<FeedWork[]>([]);
-  const currentFeed = useRef<FeedWork[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [feedError, setFeedError] = useState('');
-  const [loading, setLoading] = useState(!management);
   const [revision, refresh] = useState(0);
+  const scope = author + ':' + revision;
+  const [feed, setFeed] = useState(initialFeed);
+  const currentFeed = useRef(feed);
+  const { items, cursor, error: feedError, loading, refreshAvailable } = feed.scope === scope ? feed : initialFeed;
+  function showFeed(value: typeof feed) {
+    currentFeed.current = value;
+    setFeed(value);
+  }
   const [authorRevision, refreshAuthors] = useState(0);
   const [starred, setStarred] = useState(false);
   const [query, setQuery] = useState('');
@@ -105,34 +95,43 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
     request.current?.abort();
     const abort = new AbortController();
     request.current = abort;
-    if (!background) setLoading(true);
+    if (!background) showFeed({ ...currentFeed.current, loading: true });
     try {
       const page = await api.request<CursorPage<FeedWork>>(feedPath(author, next), { signal: abort.signal });
-      if (!abort.signal.aborted) {
-        const verified = page.items.filter(work => toLocalWorkId(work.work_id) && toAuthorIdentity(work.author_key)
-          && (!author || work.author_key === author));
-        const previous = currentFeed.current;
-        const overlap = background && verified.some(work => previous.some(row => row.work_id === work.work_id));
-        const updated = next ? mergeFeed(previous, verified) : overlap ? mergeFeed(verified, previous) : mergeFeed([], verified);
-        currentFeed.current = updated;
-        setItems(updated);
-        if (!overlap) setCursor(page.has_more ? page.next_cursor : null);
-        setFeedError('');
+      if (abort.signal.aborted || currentFeed.current.scope !== scope) return;
+      const before = currentFeed.current;
+      if (page.has_more && (!page.next_cursor || page.next_cursor === next)) {
+        throw new Error('分页游标没有推进，请重试。');
       }
+      const verified = page.items.filter(work => toLocalWorkId(work.work_id) && toAuthorIdentity(work.author_key)
+        && (!author || work.author_key === author));
+      const priorIds = new Set(before.items.map(work => work.work_id));
+      const overlap = background && verified.some(work => priorIds.has(work.work_id));
+      if (background && before.items.length && page.has_more && !overlap) {
+        // Joining disjoint windows can skip the works in between. Keep the current cursor until refresh.
+        showFeed({ ...before, error: '', refreshAvailable: true });
+        return;
+      }
+      showFeed({
+        scope, loading: false, error: '', refreshAvailable: Boolean(next) && before.refreshAvailable,
+        items: next ? mergeFeed(before.items, verified) : overlap ? mergeFeed(verified, before.items) : mergeFeed([], verified),
+        cursor: overlap ? before.cursor : page.has_more ? page.next_cursor : null,
+      });
     } catch (e) {
-      if (!abort.signal.aborted) setFeedError(errorText(e));
+      if (!abort.signal.aborted && currentFeed.current.scope === scope) {
+        showFeed({ ...currentFeed.current, loading: false, error: errorText(e) });
+      }
     } finally {
       if (request.current === abort) request.current = null;
-      if (!abort.signal.aborted && !background) setLoading(false);
     }
   }
   useEffect(() => {
     if (!active || management) return;
     request.current = null;
-    const retain = props.returnAnchor?.filters.author_key === (author || undefined);
-    if (!retain) { setCursor(null); setItems([]); currentFeed.current = []; }
-    if (retain && props.returnAnchor && items.length) void loadFeed(undefined, true);
-    else void loadFeed();
+    const before = currentFeed.current;
+    const retain = before.scope === scope && before.items.length > 0 && props.returnAnchor?.queryKey === feedPath(author);
+    showFeed(retain ? { ...before, loading: false } : { ...initialFeed, scope });
+    void loadFeed(undefined, retain);
     const timer = setInterval(() => void loadFeed(undefined, true), 30000);
     return () => { request.current?.abort(); clearInterval(timer); };
   }, [api, active, management, author, revision]);
@@ -203,7 +202,10 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
         <p className="muted">已从抖音发现并保存的订阅作品，按本站入库时间排列。</p>
         {feedError && <p role="alert" className="pc-error">{feedError}</p>}
         {loading && <p role="status">正在读取订阅新作品…</p>}
-        {!!items.length && <div className="pc-feed">{items.map(work => <FeedCard key={work.work_id} work={work} origin={api.origin} play={() => play(work)} />)}</div>}
+        {refreshAvailable && <p role="status" className="muted">有更新，刷新后从最新作品开始。</p>}
+        {!!items.length && <div className="pc-feed">{items.map(work => <FeedCard key={work.work_id} work={work} api={api}
+          manager={context.media} generation={context.authGeneration}
+          active={active} root={props.viewportRef.current} play={() => play(work)} />)}</div>}
         {!items.length && !loading && !feedError && <EmptyState title="暂时没有已确认的新作品" detail="任务完成或手动补齐不会计入订阅动态。" />}
         {cursor && <button type="button" className="btn pc-fit" disabled={loading} onClick={() => void loadFeed(cursor)}>加载更多作品</button>}
       </>}

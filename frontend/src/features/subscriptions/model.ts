@@ -4,7 +4,9 @@ import type { SignedMedia } from '../../core/media/media.ts';
 export interface CursorPage<T> { items: T[]; next_cursor: string | null; has_more: boolean }
 export interface FeedWork {
   work_id: string; author_key: string; title: string; author_name: string; ingested_at: number;
-  media_type: string; duration_ms?: number | null; image_count: number; cover?: SignedMedia | null;
+  media_type: string; duration_ms?: number | null; image_count: number;
+  cover?: (SignedMedia & { readonly index: number }) | null;
+  video_preview_url?: string | null;
 }
 export interface Author {
   id: string; name: string; url: string; enabled: boolean; starred: boolean; favorite: boolean;

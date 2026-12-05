@@ -1122,7 +1122,7 @@ class Store:
             if cooldown_until:
                 self._extend_queue_cooldown(db, cooldown_until, rate_limited=True)
 
-    def save_work(self, item, files, *, subscription_task_id=None):
+    def save_work(self, item, files, *, subscription_task_id=None, resolved_short_author=''):
         if subscription_task_id is None:
             self.save_works([(item, files)])
             return
@@ -1132,6 +1132,16 @@ class Store:
             task = db.execute("""SELECT link,author_id FROM tasks
                 WHERE id=? AND kind='author' AND subscription_origin=1""", (subscription_task_id,)).fetchone()
             target = author_target_id(task['link']) if task else ''
+            if (task and not target and resolved_short_author
+                    and urlsplit(task['link']).hostname == 'v.douyin.com'):
+                # The worker supplies a validated landing identity after strict short-link batch checks.
+                # Do not let a later redirect rebind a registration that already has confirmed receipts.
+                bound = db.execute("""SELECT f.author_key FROM subscription_author_refs r
+                    JOIN subscription_watermarks w ON w.author_id=-r.id
+                    JOIN subscription_feed_items f ON f.work_id=w.last_work_id
+                    WHERE r.local_id=?""", (task['author_id'],)).fetchone()
+                if not bound or bound['author_key'] == f'sec_uid:{resolved_short_author}':
+                    target = resolved_short_author
             author_key = f'sec_uid:{target}'
             is_new_subscription_work = (
                 target and target.lower() != 'self' and target == item.get('sec_uid')

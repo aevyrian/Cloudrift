@@ -1,3 +1,5 @@
+export const senderScriptPath = '/douyin-send.user.js';
+
 export const settingGroups = [
   { id: 'playback', label: '播放与手势', icon: 'play', description: '调整本机播放习惯、图集手势和视频转码加速。' },
   { id: 'download', label: '下载设置', icon: 'download', description: '设置下载账号、画质和下载节奏。' },
@@ -6,6 +8,7 @@ export const settingGroups = [
   { id: 'security', label: '安全与浏览器助手', aliases: '安全与 Sender 令牌', icon: 'link', description: '管理本站登录，以及浏览器助手的安装和连接。' },
   { id: 'storage', label: '存储与诊断', icon: 'drive', description: '管理下载目录，查看剩余空间，扫描旧库或导出诊断。' },
   { id: 'appearance', label: '外观与快捷键', icon: 'key', description: '调整本机的界面样式和播放快捷键。' },
+  { id: 'about', label: '版本说明 / 关于', aliases: '关于 版本说明 关于本站', icon: 'clock', description: '查看本站与浏览器助手版本、快速用法和更新记录。' },
 ] as const;
 export type Group = typeof settingGroups[number]['id'];
 export type Setting = {
@@ -45,6 +48,9 @@ export const settingRows: Setting[] = [
   { key: 'hotkeys', label: '播放快捷键', description: '在播放器里用键盘操作，输入文字时不会触发。', aliases: '启用播放快捷键 空格 Ctrl+K 键盘 播放快捷键 Esc 表单', group: 'appearance', scope: 'device', default: true },
   { key: 'shortcuts', label: '查看快捷键', description: '查看搜索、播放、切换作品、翻图和返回的按键。', aliases: '快捷键速查 换片 Ctrl+K Meta+K Esc 上下方向键', group: 'appearance', scope: 'read' },
   { key: 'reset_device', label: '恢复默认外观与快捷键', description: '同时重置这台设备的界面外观和播放快捷键，不影响服务器配置或下载记录。', aliases: '恢复设备显示偏好 恢复外观默认值 重置 历史', group: 'appearance', scope: 'device' },
+  { key: 'about_versions', label: '当前版本', description: 'Sender 显示本站提供的脚本版本，不是当前浏览器已安装的版本。', aliases: '版本号 网站版本 助手版本', group: 'about', scope: 'read' },
+  { key: 'about_help', label: '快速使用', description: '从播放、下载和订阅开始。', aliases: '使用指引 帮助 入门', group: 'about', scope: 'read' },
+  { key: 'about_changes', label: '更新说明', description: '近期改动摘要。', aliases: '更新日志 发布说明 变更记录', group: 'about', scope: 'read' },
 ];
 export function findSettings(query: string) {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);

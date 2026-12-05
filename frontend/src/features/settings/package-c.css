@@ -24,9 +24,9 @@
 .pc-stack details > summary { color: var(--muted); cursor: pointer; font-weight: 600; width: fit-content; padding: 3px 0; }
 .pc-inset { margin-block: 8px 2px; }
 .pc-feed { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(165px, 100%), 1fr)); gap: 14px 10px; }
-.pc-feed-card { display: grid; align-content: start; gap: 4px; text-align: start; min-width: 0; border-radius: 8px; overflow-wrap: anywhere; }
-.pc-cover { border-radius: 8px; aspect-ratio: 3 / 4; background: var(--fill); color: var(--muted); overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; }
-.pc-cover img { width: 100%; height: 100%; object-fit: contain; }
+.pc-feed-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; text-align: start; min-width: 0; border-radius: 8px; overflow-wrap: anywhere; }
+.pc-cover { width: 100%; min-width: 0; border-radius: 8px; aspect-ratio: 3 / 4; background: var(--fill); color: var(--muted); overflow: hidden; position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.pc-cover > img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .pc-task { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(80px, auto); align-items: start; gap: 10px; }
 .pc-task > details { max-width: 22vw; }
 .pc-task > input { accent-color: var(--accent); margin-top: 4px; }
@@ -60,6 +60,10 @@
 .pc-setting-body > .select, .pc-setting-body .field { max-width: 100%; }
 .pc-setting-row[data-setting-match=true], .pc-cookie-trigger[data-setting-match=true] { background: var(--accent-bg); }
 .pc-clean-list { list-style: none; margin: 0; padding: 0; }
+.pc-about-versions > div { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.pc-about-versions dt { flex: 0 1 10rem; }
+.pc-about-versions dd { flex: 1 1 8rem; min-width: 0; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+.pc-about-link { white-space: normal; overflow-wrap: anywhere; }
 .pc-shortcuts { max-width: 430px; display: grid; gap: 6px; }
 .pc-shortcuts li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pc-settings-back { display: none; }

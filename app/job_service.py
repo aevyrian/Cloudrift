@@ -731,6 +731,8 @@ class JobService:
                                 failures.append(f"{item['id']}：{await run_blocking(safe_error, exc, self.store)}")
                                 continue
                             options = {'subscription_task_id': task['id']} if task.get('author_id') else {}
+                            if options and short_author:
+                                options['resolved_short_author'] = target
                             await self.database(self.store.save_work, transfer, files, **options)
                             completed += 1
                             await self.database(self.store.update_task, task["id"], expected_statuses=ACTIVE_TASKS,

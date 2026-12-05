@@ -48,6 +48,7 @@ from .security_headers import SecurityHeadersMiddleware
 from .settings_routes import CookieSyncInput, SettingsInput, register_settings_routes
 from .store import Store, author_target_id
 from .subscription_routes import register_subscription_routes
+from .subscription_cover import register_subscription_preview_route
 from .task_routes import LegacyTaskBatchFilter as TaskBatchFilter, LegacyTaskBatchInput as TaskBatchInput
 from .task_routes import TaskInput, register_task_routes
 
@@ -399,6 +400,7 @@ def make_app(data_dir=None, media_dir=None, token=None, core=None, legacy_dir=No
     register_availability_routes(app, store, authorize, media_root=media_dir, legacy_root=legacy.root,
                                  legacy_index_ready=legacy_index_ready)
     register_subscription_routes(app, store, authorize, auth.seed)
+    register_subscription_preview_route(app, store, authorize, media_root=media_dir)
     register_history_routes(app, store=store, auth=auth, thumbnails=thumbnails)
     gate = app.state.foreground_playback
     register_media_routes(app, playback=playback, lookup_media=lookup_media, auth=auth, store=store,
