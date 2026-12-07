@@ -77,6 +77,11 @@ class PolicyTests(unittest.TestCase):
             (P.MEDIA, "https://www.douyin.com/aweme/v1/play/?video_id=xxx"),
             (P.MEDIA, "https://p6-dy-ipv6.byteimg.com/x"),
             (P.MEDIA, "https://v5-dy-ov-experiment.zjcdn.com/x"),
+            # 抖音 302 会跳到全国轮换的动态 CDN，媒体用途不能再依赖静态域名白名单。
+            (P.MEDIA, "https://down-updatekh18.hbttl.cn/video/tos/cn/tos-cn-ve-4/abc/?a=1"),
+            (P.MEDIA, "https://v1.bdcgslb.com/video/tos/cn/tos-cn-ve-4/abc/"),
+            (P.MEDIA, "https://unknown.byteimg.com/path"),
+            (P.MEDIA, "https://bad-douyinvod.com/video/"),
             (P.BOOTSTRAP, BOOT), (P.BOOTSTRAP, "https://mssdk.bytedance.com/web/common"),
             (P.COMMENT_ASSET, PIC), (P.SHARE, VIDEO),
         ):
@@ -86,8 +91,14 @@ class PolicyTests(unittest.TestCase):
             (P.METADATA, "https://douyin.com/aweme/v1/web/aweme/detail/"),
             (P.METADATA, "https://www.douyin.com/aweme/v1/web/unknown/"),
             (P.MEDIA, "https://www.douyin.com/aweme/v1/play/../other"),
-            (P.MEDIA, "https://unknown.byteimg.com/path"),
-            (P.MEDIA, "https://bad-douyinvod.com/video/"), (P.COMMENT_ASSET, MEDIA),
+            # 取消域名白名单不等于放宽协议与目标地址：明文、内网、凭据、非 443 仍拒绝。
+            (P.MEDIA, "http://down-updatekh18.hbttl.cn/video/tos/"),
+            (P.MEDIA, "https://127.0.0.1/video/tos/"),
+            (P.MEDIA, "https://10.0.0.9/video/tos/"),
+            (P.MEDIA, "https://169.254.169.254/latest/meta-data/"),
+            (P.MEDIA, "https://user:pass@down-updatekh18.hbttl.cn/video/tos/"),
+            (P.MEDIA, "https://down-updatekh18.hbttl.cn:8443/video/tos/"),
+            (P.COMMENT_ASSET, MEDIA),
             (P.BOOTSTRAP, BOOT + "extra"), (P.BOOTSTRAP, BOOT.replace("ttwid.", "x.")),
         ):
             with self.subTest(url=url, purpose=purpose), self.assertRaises(guard.EgressDenied):
@@ -112,6 +123,22 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(guard.EgressDenied):
             guard.resolve_public_ips("example.invalid", resolver=lambda *_: ["8.8.8.8"],
                                      extra_denied_cidrs=("8.0.0.0/8",))
+
+    def test_media_resolution_blocks_private_but_tolerates_fake_ip(self):
+        self.assertEqual(
+            guard.resolve_public_ips("down-updatekh18.hbttl.cn",
+                                     resolver=lambda *_: ["8.8.8.8", "198.18.0.7"],
+                                     allow_fake_ip=True),
+            ["8.8.8.8", "198.18.0.7"])
+        for ips in (["10.0.0.5"], ["127.0.0.1"], ["169.254.169.254"], ["168.63.129.16"],
+                    ["198.18.0.7"], ["8.8.8.8", "192.168.1.9"]):
+            with self.subTest(ips=ips), self.assertRaises(guard.EgressDenied) as caught:
+                guard.resolve_public_ips("v1.bdcgslb.com", resolver=lambda *_: ips)
+            self.assertEqual(caught.exception.reason_code, "dns_ip_denied")
+        with self.assertRaises(guard.EgressDenied) as caught:
+            guard.resolve_public_ips("v1.bdcgslb.com", resolver=lambda *_: ["198.18.0.7"],
+                                     extra_denied_cidrs=("198.18.0.0/15",), allow_fake_ip=True)
+        self.assertEqual(caught.exception.reason_code, "dns_ip_denied")
 
     def test_proxy_pin_and_explicit_local_allowlist(self):
         for url in ("socks5h://127.0.0.1:1234", "socks4a://127.0.0.1:1234",
@@ -207,6 +234,52 @@ class OfflineGatewayTests(unittest.IsolatedAsyncioTestCase):
             self.lookups.append((host, port))
             return ips
         return guard.EgressGateway(transport=self.transport, resolver=resolve, **kwargs)
+
+    async def test_media_redirect_hops_follow_rotating_public_cdns(self):
+        for host in ("down-updatekh18.hbttl.cn", "v1.bdcgslb.com"):
+            with self.subTest(host=host):
+                self.dials.clear()
+                self.replies = [
+                    (302, {"location": f"https://{host}/video/tos/cn/object?x=1"}, b""),
+                    (200, {"Content-Type": "video/mp4"}, b"cdn"),
+                ]
+                response = await self.gateway().request(P.MEDIA, "GET", MEDIA, timeout=2)
+                self.assertEqual(response.content, b"cdn")
+                self.assertEqual([hop.target.host for hop in self.dials],
+                                 ["v3.douyinvod.com", host])
+                self.assertEqual([hop.ip for hop in self.dials], ["8.8.8.8", "8.8.8.8"])
+
+    async def test_media_second_redirect_hop_between_cdns_is_followed(self):
+        self.replies = [
+            (302, {"location": "https://down-updatekh18.hbttl.cn/video/tos/cn/first"}, b""),
+            (302, {"location": "https://v1.bdcgslb.com/video/tos/cn/second"}, b""),
+            (206, {"Content-Type": "video/mp4", "Content-Range": "bytes 0-0/4"}, b"d"),
+        ]
+        response = await self.gateway().request(P.MEDIA, "GET", MEDIA,
+                                                headers={"Range": "bytes=0-0"}, timeout=2)
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual([hop.target.host for hop in self.dials],
+                         ["v3.douyinvod.com", "down-updatekh18.hbttl.cn", "v1.bdcgslb.com"])
+        self.assertEqual(len(self.closed), len(self.dials))
+
+    async def test_media_redirect_to_private_target_is_denied_before_dial(self):
+        for loc in ("https://127.0.0.1/latest/", "https://10.0.0.9/video/",
+                    "https://169.254.169.254/latest/meta-data/",
+                    "http://down-updatekh18.hbttl.cn/video/"):
+            with self.subTest(loc=loc):
+                self.dials.clear()
+                self.replies = [(302, {"location": loc}, b"")]
+                with self.assertRaises(guard.EgressDenied):
+                    await self.gateway().request(P.MEDIA, "GET", MEDIA, timeout=2)
+                self.assertEqual([hop.target.host for hop in self.dials], ["v3.douyinvod.com"])
+
+    async def test_fake_ip_dns_is_allowed_for_media_only(self):
+        self.replies = [(200, {}, b"ok")]
+        response = await self.gateway(ips=("198.18.0.7",)).request(P.MEDIA, "GET", MEDIA, timeout=2)
+        self.assertEqual(response.content, b"ok")
+        self.assertEqual([hop.ip for hop in self.dials], ["198.18.0.7"])
+        with self.assertRaises(guard.EgressDenied):
+            await self.gateway(ips=("198.18.0.7",)).request(P.METADATA, "GET", DETAIL, timeout=2)
 
     async def test_invalid_dns_never_dials_even_when_mixed(self):
         for ips in ([], ["10.0.0.1"], ["127.0.0.1"], ["169.254.169.254"],

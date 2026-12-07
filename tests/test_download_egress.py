@@ -122,7 +122,7 @@ class RecordedDownloadTests(unittest.IsolatedAsyncioTestCase):
         (item,) = await self.core.parse(WORK, "detail")
         before = len(self.calls)
         with self.assertRaises(EgressDenied):
-            await self.core.download(item | {"downloads": "https://external.invalid/file"})
+            await self.core.download(item | {"downloads": "https://169.254.169.254/latest/meta-data/"})
         self.assertEqual(len(self.calls), before)
         self.media_status["/bitrate-1"] = 429
         with self.assertRaisesRegex(DownloadBlocked, "429"):
@@ -132,6 +132,16 @@ class RecordedDownloadTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(DownloadBlocked, "429"):
             await self.core.download(item)
         self.assertEqual(len(self.calls), before)
+
+    async def test_play_redirect_to_rotating_cdn_host_is_followed(self):
+        for host in ("down-updatekh18.hbttl.cn", "v1.bdcgslb.com"):
+            with self.subTest(host=host):
+                self.media_domain = host
+                self.version += 1
+                (item,) = await self.core.parse(WORK, "detail")
+                files = await self.core.download(item)
+                self.assertTrue(files)
+                self.assertIn(host, [hop.target.host for hop in self.calls])
 
     async def test_media_404_refreshes_metadata_once(self):
         self.mode = "bitrate"

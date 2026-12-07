@@ -82,8 +82,6 @@ class ValidatedTarget:
 
 _SHARE_SHORT = "v.douyin.com"
 _SHARE_LANDINGS = frozenset(("douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com"))
-_MEDIA_DOMAINS = ("douyinvod.com", "douyinpic.com", "douyinstatic.com")
-_MEDIA_HOSTS = frozenset(("p6-dy-ipv6.byteimg.com", "v5-dy-ov-experiment.zjcdn.com"))
 _METADATA_PATHS = frozenset("/aweme/v1/web/" + name for name in (
     "aweme/detail", "aweme/post", "aweme/favorite", "aweme/listcollection",
     "user/profile/self", "user/profile/other", "notice/count", "comment/list", "comment/list/reply",
@@ -140,13 +138,13 @@ def validate_url(url: str, purpose: EgressPurpose, *, media_hosts: Sequence[str]
             return target
         raise EgressDenied("path_denied")
     elif purpose is EgressPurpose.MEDIA:
-        if host == "www.douyin.com":
-            if path == "/aweme/v1/play/":
-                return target
+        # 抖音签名播放地址会 302 到全国轮换的公有 CDN（*.hbttl.cn、*.bdcgslb.com、
+        # *.byteimg.com 等），静态域名白名单永远追不完。这里只钉住抖音播放接口本身
+        # 的路径，其余主机仍必须是 HTTPS/443/无凭据，并且每个首跳和重定向跳在拨号前
+        # 都要通过 DNS 与公网 IP 的 SSRF 校验（见 resolve_public_ips）。
+        if host == "www.douyin.com" and path != "/aweme/v1/play/":
             raise EgressDenied("path_denied")
-        if (any(_domain(host, suffix) for suffix in _MEDIA_DOMAINS)
-                or host in _MEDIA_HOSTS or host in media_hosts):
-            return target
+        return target
     elif purpose is EgressPurpose.BOOTSTRAP and host in _BOOTSTRAP_PATHS:
         if path == _BOOTSTRAP_PATHS[host]:
             return target
@@ -168,6 +166,9 @@ _V6_GLOBAL = ipaddress.ip_network("2000::/3")
 _V6_SPECIAL = tuple(map(ipaddress.ip_network, (
     "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
 )))
+# Clash/mihomo Fake-IP 段。不可路由，只能经由用户自己的本地代理/TUN 到达；
+# 仅媒体下载放行它，避免 NAS 走代理时 198.18.x.x 被误判为非公网而拒绝。
+_FAKE_IP_NETWORKS = tuple(map(ipaddress.ip_network, ("198.18.0.0/15",)))
 _LOCAL_PROXY_NETWORKS = tuple(map(ipaddress.ip_network, (
     "10.0.0.0/8", "127.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
     "::1/128", "fc00::/7",
@@ -195,7 +196,8 @@ Resolver = Callable[[str, int], Sequence]
 
 
 def resolve_public_ips(host: str, port: int = 443, *,
-                       resolver: Resolver | None = None, extra_denied_cidrs=()) -> list[str]:
+                       resolver: Resolver | None = None, extra_denied_cidrs=(),
+                       allow_fake_ip: bool = False) -> list[str]:
     denied = tuple(ipaddress.ip_network(cidr) for cidr in extra_denied_cidrs)
     addresses = {}
     try:
@@ -209,9 +211,12 @@ def resolve_public_ips(host: str, port: int = 443, *,
                 if (family not in (socket.AF_INET, socket.AF_INET6)
                         or (family == socket.AF_INET6 and answer[4][3] != 0)):
                     raise EgressDenied("dns_ip_denied")
-            if not is_public_ip(address):
-                raise EgressDenied("dns_ip_denied")
             ip = ipaddress.ip_address(address)
+            # 回环、链路本地、私网、云元数据地址始终拒绝；只有媒体用途额外接受
+            # 不可路由的 Fake-IP 段，它只能经用户自己的代理/TUN 到达。
+            if not is_public_ip(address) and not (
+                    allow_fake_ip and any(ip in network for network in _FAKE_IP_NETWORKS)):
+                raise EgressDenied("dns_ip_denied")
             if any(ip in network for network in denied):
                 raise EgressDenied("dns_ip_denied")
             addresses[str(ip)] = None
@@ -606,7 +611,8 @@ class EgressGateway:
             async with asyncio.timeout_at(deadline):
                 ips = await asyncio.to_thread(resolve_public_ips, target.host, target.port,
                                               resolver=self._resolver,
-                                              extra_denied_cidrs=self._extra_denied)
+                                              extra_denied_cidrs=self._extra_denied,
+                                              allow_fake_ip=purpose is EgressPurpose.MEDIA)
             remaining = deadline - loop.time()
             if remaining <= 0:
                 raise TimeoutError("出站连接或传输超时。")
