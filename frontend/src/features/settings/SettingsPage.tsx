@@ -187,6 +187,7 @@ function ShortcutList() {
   return <ul className="pc-clean-list pc-shortcuts">
     <li><span>全局搜索</span><span><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd></span></li>
     <li><span>播放或暂停</span><kbd>空格</kbd></li>
+    <li><span>清屏或恢复</span><kbd>H</kbd></li>
     <li><span>切换作品</span><span><kbd>↑</kbd> <kbd>↓</kbd></span></li>
     <li><span>图集翻页</span><span><kbd>←</kbd> <kbd>→</kbd></span></li>
     <li><span>关闭面板、退出全屏或返回</span><kbd>Esc</kbd></li>

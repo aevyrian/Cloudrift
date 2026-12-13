@@ -80,10 +80,10 @@ export function SubmitTask({ context, onSuccess, open }: {
   }
   return <form className="pc-panel pc-stack cr5-submit" onSubmit={submit}>
     <h2>添加下载</h2>
-    <div className="pc-tools"><input className="field pc-flex" maxLength={5000} required value={link}
+    <div className="pc-tools"><input className="field pc-flex" maxLength={5000} required readOnly={action.busy} value={link}
       aria-label="抖音作品、作者或合集分享链接" placeholder="粘贴抖音作品、作者或合集分享链接"
       onChange={e => { setLink(e.target.value); setAccepted(undefined); }} />
-      <button className="btn primary" disabled={action.busy}>提交下载</button></div>
+      <button className="btn primary" disabled={action.busy || !link.trim()}>{action.busy ? '提交中…' : '提交下载'}</button></div>
     <p className="muted">相同链接会复用已有活动任务，已保存作品由下载器去重。</p>
     {accepted && <TaskReceipt context={context} id={accepted.id} message="任务已接收。" open={open} />}
     {action.error && <p className="pc-error" role="alert">{action.error}</p>}
@@ -108,7 +108,7 @@ function TaskState({ task }: { task: Task }) {
     </div>
     {task.display_bucket === 'active' && <div className="pc-tools pc-progress">
       <Progress value={progress} max={task.total || undefined} label={progress === undefined ? '处理中，总量未知' : '任务进度'} />
-      <span className="small muted">{progress === undefined ? '总量未知' : progress + ' / ' + task.total}</span>
+      <span className="small muted">{progress === undefined ? '总量未知' : progress + ' / ' + task.total + ' · ' + Math.min(100, Math.round(progress * 100 / task.total!)) + '%'}</span>
     </div>}
     {message && <p className="pc-wrap">{message}</p>}
   </div>;
@@ -117,12 +117,11 @@ function TaskState({ task }: { task: Task }) {
 export function TaskQuickView({ context, compact = false }: PanelSlotProps & { compact?: boolean }) {
   const api = context.apiClient;
   const [page, setPage] = useState<TaskPage>();
-  const [revision, reload] = useState(0);
   const load = async (signal: AbortSignal) => {
     const result = await api.request<TaskPage>(taskPath({}, 0, compact ? 4 : 8), { signal });
     if (!signal.aborted) setPage(result);
   };
-  const poll = usePoll(true, 15000, load, [api, revision, compact]);
+  const poll = usePoll(true, 15000, load, [api, compact]);
   const showWorkbench = (id?: string) => {
     context.navigate(section('workbench', id ? { task_id: id } : {}));
   };
@@ -130,7 +129,6 @@ export function TaskQuickView({ context, compact = false }: PanelSlotProps & { c
   const reading = page ? taskSummary(page) : undefined;
   return <>
     <div className="pc-stack">
-      {!compact && <SubmitTask context={context} onSuccess={() => reload(n => n + 1)} />}
       <div className="pc-tools"><h3 className="grow">最近活动</h3><button className="btn" type="button" onClick={() => showWorkbench()}>完整工作台</button></div>
       {reading?.diskLow && <p className="pc-error" role="status">低盘保护正在限制下载。</p>}
       {reading?.rateLimited && <p className="pc-error" role="status">平台 429 冷却中，请等待队列恢复。</p>}
@@ -158,7 +156,7 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
   const [selecting, setSelecting] = useState(false);
   const [bucket, setBucket] = useState<Bucket>();
   const [status, setStatus] = useState<Status>();
-  const [kind, setKind] = useState<TaskFilter['kind']>();
+  const [kind, setKind] = useState<TaskFilter['kind']>(route.query.tab === 'follow' ? 'author' : undefined);
   const [authorFilter, setAuthorFilter] = useState(authorId);
   const [q, setQ] = useState('');
   const [offset, setOffset] = useState(0);
@@ -185,7 +183,13 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
   currentFilter.current = taskPath(filter);
   const page = rowData?.view === view ? rowData.page : undefined;
   const list = page?.items ?? [];
-  useEffect(() => { setAuthorFilter(authorId); setOffset(0); setSelected(new Map()); }, [authorId]);
+  useEffect(() => {
+    setKind(route.query.tab === 'follow' ? 'author' : undefined);
+    setAuthorFilter(authorId);
+    setOffset(0);
+    setSelected(new Map());
+    setPending(undefined);
+  }, [authorId, route.query.tab]);
   const load = async (signal: AbortSignal) => {
     const response = await api.request<TaskPage>(taskPath(filter, offset, 50, page?.version), { signal });
     if (!response.not_modified && !signal.aborted) setRowData({ view, page: response });
@@ -200,6 +204,13 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
 
   function update(reset: () => void) {
     reset(); setOffset(0); setSelected(new Map()); setPending(undefined); setResult(undefined); action.clear();
+  }
+  function clearFilters() {
+    update(() => {
+      setKind(undefined); setBucket(undefined); setGroup(undefined); setStatus(undefined);
+      setQ(''); setAuthorFilter('');
+      if (authorId || route.query.tab === 'follow') context.navigate(section('workbench'), { replace: true });
+    });
   }
   function toggle(row: Task) {
     setSelected(previous => {
@@ -278,7 +289,14 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
   return <>
     <Header title="下载" />
     <section className={'pc-page pc-stack cr5-workbench' + (selecting ? ' cr5-workbench--selecting' : '')}>
-      <SubmitTask context={context} onSuccess={() => reload(n => n + 1)} open={showReceiptTask} />
+      <div className="queue-overview">
+        <section className="pc-panel pc-stack">
+          <h2>队列概况</h2>
+          <dl>{(['active', 'queued', 'confirmation', 'paused'] as const).map(key =>
+            <div key={key}><dt>{buckets[key]}</dt><dd>{page?.bucket_counts?.[key] ?? '—'}</dd></div>)}</dl>
+        </section>
+        <SubmitTask context={context} onSuccess={() => reload(n => n + 1)} open={showReceiptTask} />
+      </div>
       <div className="cr5-queue-heading">
         <h2>下载队列</h2>
         <button className="btn" type="button" aria-haspopup="dialog" onClick={() => setAdvanced(true)}>筛选与批量</button>
@@ -289,6 +307,11 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
           title={value === 'ongoing' ? '包含排队、待确认与暂停' : undefined} aria-pressed={group === value}
           onClick={() => update(() => { setGroup(value as DownloadGroup); setBucket(undefined); setStatus(undefined); })}>{label}</button>)}
       </div>
+      {(kind || bucket || status || filter.q || filter.author_id) && <div className="pc-tools">
+        <span className="muted">{[kind === 'author' ? '博主追更' : kind ? '单个作品' : '', bucket && buckets[bucket],
+          status && statuses[status], filter.q, filter.author_id].filter(Boolean).join(' · ')}</span>
+        <button type="button" className="btn" onClick={clearFilters}>清除筛选</button>
+      </div>}
       {page?.queue_paused && <p className="pc-tag pc-fit" role="status">全局已暂停</p>}
       {page?.disk?.disk_low && <p className="pc-error" role="status">低盘保护已启用，释放空间后再恢复。</p>}
       {advanced && <Drawer title="筛选与批量" onClose={() => setAdvanced(false)}>
@@ -316,9 +339,7 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
             </select>
             <input className="field" aria-label="按博主登记编号筛选" placeholder="博主登记编号" value={authorFilter} maxLength={128}
               onChange={e => update(() => setAuthorFilter(e.target.value))} />
-            {Object.values(filter).some(Boolean) && <button className="btn" type="button" onClick={() => update(() => {
-              setQ(''); setAuthorFilter(''); setKind(undefined); setStatus(undefined); setBucket(undefined); setGroup(undefined);
-            })}>清除筛选</button>}
+            {Object.values(filter).some(Boolean) && <button className="btn" type="button" onClick={clearFilters}>清除筛选</button>}
             <button className="btn" type="button" onClick={() => reload(n => n + 1)}>刷新</button>
           </div>
           {Object.values(filter).some(Boolean) && <div className="pc-tools">
@@ -389,7 +410,8 @@ export function WorkbenchPage({ context, route, Header, active }: PageSlotProps<
         </details>
         </div>
       </article>)}</div>
-      {page && !list.length && <EmptyState title={Object.values(filter).some(Boolean) ? '没有符合筛选的任务' : '还没有任务'} />}
+      {page && !list.length && <EmptyState title={Object.values(filter).some(Boolean) ? '没有符合筛选的任务' : '还没有任务'}
+        action={group ? <button type="button" className="btn" onClick={clearFilters}>查看全部任务</button> : undefined} />}
       {page && <div className="pc-tools">
         <button className="btn" type="button" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 50))}>上一页</button>
         <span className="muted">第 {Math.floor(offset / 50) + 1} 页 · 共 {page.total} 条</span>

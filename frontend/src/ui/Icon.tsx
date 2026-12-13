@@ -1,4 +1,6 @@
 const paths = {
+  clean: 'M2 12C7 3 17 3 22 12Q18 19 12 19T2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  filter: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   play: 'm8 5 12 7-12 7z', grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   clock: 'M12 7v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z',
@@ -21,8 +23,8 @@ export function Icon({ name }: { readonly name: IconName }) {
 
 export function BrandMark() {
   return <svg className="brandmark" aria-hidden="true" focusable="false" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="8" fill="var(--accent)" />
-    <path d="M13 8v16l12-8z" fill="var(--accent-text)" /><path d="M8 10v12" stroke="var(--accent-text)" strokeWidth="2" strokeLinecap="round" />
+    <path fill="var(--aqua)" d="M3 12Q3 6 8 9L21 17Q24 19 20 22L8 29Q3 32 3 26Z" />
+    <path fill="var(--signal)" d="M10 6Q10 0 15 3L28 11Q32 14 28 17L15 25Q10 28 10 22Z" />
+    <path fill="white" d="M10 10 22 18 10 25Z" />
   </svg>;
 }
-

@@ -53,9 +53,12 @@ export function Sidebar({ active }: { readonly active: Route['name'] }) {
   return <aside className="sidebar">
     <a className="brand" href={routeHref(section('feed'))} aria-label="Cloudrift 刷视频"
       onClick={event => follow(event, () => context.navigate(section('feed')))}><BrandMark />Cloudrift</a>
+      <button className="nav-btn nav-search" type="button" onClick={context.openCommand} aria-keyshortcuts="Control+k Meta+k">
+        <Icon name="search" /><span>搜索</span><kbd>Ctrl K</kbd>
+      </button>
     <nav className="nav-list cr5-desktop-nav" aria-label="主导航">
       <span className="nav-caption" aria-hidden="true">浏览</span>
-      {primaryRoutes.map(name => <a className="nav-btn" key={name} href={routeHref(section(name))} aria-current={name === active ? 'page' : undefined}
+      {primaryRoutes.map(name => <a className="nav-btn" key={name} href={routeHref(section(name))} aria-current={name === active || (name === 'library' && active === 'author') ? 'page' : undefined}
         onClick={event => follow(event, () => context.navigate(section(name)))}><Icon name={icons[name]} /><span>{routeLabels[name]}</span></a>)}
     </nav>
     <nav className="nav-list cr5-mobile-nav" aria-label="主导航">
@@ -67,11 +70,12 @@ export function Sidebar({ active }: { readonly active: Route['name'] }) {
         </a>)}
     </nav>
     <nav className="nav-foot" aria-label="工具">
-      <span className="nav-caption" aria-hidden="true">工具</span>
-      <button className="nav-btn" type="button" onClick={context.openCommand} aria-keyshortcuts="Control+k Meta+k">
-        <Icon name="search" /><span>搜索</span><kbd>Ctrl K</kbd>
-      </button>
-      <button className="nav-btn" type="button" onClick={context.openTasks} aria-haspopup="dialog" aria-current={active === 'workbench' ? 'page' : undefined}>
+      <span className="nav-caption" aria-hidden="true">管理</span>
+      <a className="nav-btn" href={routeHref(section('workbench'))} aria-current={active === 'workbench' ? 'page' : undefined}
+        onClick={event => follow(event, () => context.navigate(section('workbench')))}>
+        <Icon name="download" /><span>下载</span>
+      </a>
+      <button className="nav-btn" type="button" onClick={context.openTasks} aria-haspopup="dialog">
         <Icon name="queue" /><span>任务</span><TaskBadge tasks={tasks} />
       </button>
       <a className="nav-btn" href={routeHref(section('settings'))} aria-current={active === 'settings' ? 'page' : undefined}
@@ -93,7 +97,7 @@ export function PageHeader({ title, children, back, mediaStage }: PageHeaderProp
     {!mediaStage && <h1 className="ell">{title ?? routeLabels[route.name]}</h1>}
     {children}
     <div className="grow" />
-    <IconButton className="bar-search stage-expandable" label="全局搜索" icon="search" onClick={context.openCommand} />
+    <IconButton className="bar-mobile bar-search stage-expandable" label="全局搜索" icon="search" onClick={context.openCommand} />
     <button className="iconbtn bar-mobile task-control" type="button" aria-label={taskLabel(tasks)} aria-haspopup="dialog" onClick={context.openTasks}>
       <Icon name="queue" /><TaskBadge tasks={tasks} />
     </button>

@@ -56,9 +56,6 @@ export function AuthScreen({ snapshot, controller }: { readonly snapshot: Sessio
   }
 
   return <main className="auth">
-    <div className="auth-backdrop" aria-hidden="true">
-      {Array.from({ length: 36 }, (_, index) => <span className="auth-cover" key={index} />)}
-    </div>
     <section className="auth-panel" aria-labelledby="auth-title">
       <header className="auth-header">
         <div className="brand auth-brand"><BrandMark />Cloudrift</div>

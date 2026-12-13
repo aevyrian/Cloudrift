@@ -3,3 +3,6 @@
 .b-fav-tile-action .icon { width: 16px; height: 16px; }
 .b-author-link { font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .b-author-link:hover { text-decoration: underline; }
+.b-gallery-tools[aria-label="收藏类别"] .chip { background: transparent; color: var(--muted); font-size: 16px; }
+.b-gallery-tools[aria-label="收藏类别"] .chip[aria-pressed=true] { background: var(--accent-bg); color: var(--accent); }
+.b-fav-tile-action:hover { background: var(--fill); }

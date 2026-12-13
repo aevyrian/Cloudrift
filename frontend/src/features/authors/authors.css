@@ -1,8 +1,8 @@
 
-.b-author-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px var(--page-gutter) 8px; }
+.b-author-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; margin: 8px var(--page-gutter) 24px; padding: 20px; background: var(--panel); border-radius: var(--radius-sheet); }
 .b-author-profile h2 { font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; }
 .b-author-key { overflow-wrap: anywhere; }
-.b-avatar--large { width: 58px; height: 58px; font-size: 20px; overflow: hidden; }
+.b-avatar--large { width: 76px; height: 76px; font-size: 20px; overflow: hidden; }
 .b-avatar--large > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .b-author-index-help { flex-basis: 100%; text-align: center; }
 .b-author-index-help a { text-decoration: underline; }
@@ -10,8 +10,8 @@
 .b-author-unresolved { display: grid; gap: 12px; padding: 16px var(--page-gutter); }
 .b-author-unresolved > .btn { justify-self: start; }
 @media (max-width: 768px) {
-  .b-author-profile { gap: 8px; }
+  .b-author-profile { gap: 10px; padding: 14px; }
   .b-author-profile h2 { font-size: 17px; }
   .b-author-profile > .btn { padding-inline: 6px; flex: 0 0 auto; font-size: 12px; }
-  .b-avatar--large { width: 42px; height: 42px; }
+  .b-avatar--large { width: 52px; height: 52px; }
 }

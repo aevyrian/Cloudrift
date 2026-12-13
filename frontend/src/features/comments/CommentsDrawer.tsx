@@ -234,10 +234,10 @@ function CommentContent({ context, workId }: CommentsSlotProps) {
         </>}
         {action.error && !primary && <p className="pc-error" role="alert">{action.error}</p>}
       </section>
-      {!!state?.total && <div className="pc-tools">
+      {!!state?.total && <details><summary>导出评论</summary><div className="pc-tools">
         {(['json', 'csv', 'zip'] as const).map(format => <button type="button" key={format} className="btn" disabled={exporter.busy || Boolean(retryExportAt)}
           onClick={() => exportFormat(format)}>{format === 'zip' ? '导出含附件 ZIP' : '导出 ' + format.toUpperCase()}</button>)}
-      </div>}
+      </div></details>}
       {(exporter.error || exportHint) && <p role="alert" className="pc-error">{[exportHint, exporter.error].filter(Boolean).join(' ')}</p>}
       {loading && <p role="status">正在读取本地评论…</p>}
       {readError && <p className="pc-error" role="alert">{readError}</p>}
@@ -267,8 +267,8 @@ function CommentRow({ item, workId, context, showImages, nested = false }: { ite
     const page = await context.apiClient.request<CommentPage>(commentsPath(workId, offset ?? 0, item.id), { signal });
     if (!signal.aborted) { setReplies(previous => mergeComments(previous, page.items)); setOffset(page.next_offset); }
   });
-  return <article className="pc-record pc-stack pc-tight">
-    <p className="muted">{item.nickname || '未知用户'}{item.reply_to_user ? ' 回复 ' + item.reply_to_user : ''} · {dateLabel(item.created_at)} · {item.likes ?? 0} 赞</p>
+  return <article className="pc-record pc-stack pc-tight comment-entry">
+    <p className="muted"><strong>{item.nickname || '未知用户'}</strong>{item.reply_to_user ? ' 回复 ' + item.reply_to_user : ''} · {dateLabel(item.created_at)} · {item.likes ?? 0} 赞</p>
     <p className="pc-wrap">{item.text}</p>
     {item.reply_target_missing && <p className="muted">上级评论未保存</p>}
     {!showImages && !!item.attachments?.length && <span className="small muted">图片由本机偏好隐藏</span>}{showImages && !!item.attachments?.length && <div className="pc-tools">{item.attachments.map(asset => <CommentImage key={asset.id} asset={asset} workId={workId} context={context} />)}</div>}

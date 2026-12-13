@@ -376,6 +376,7 @@ export function VideoAsset({ context, workId, item, active, releaseWhenInactive,
     </div>}
     {transport(<>
       <input type="range" className="b-scrub" aria-label="播放进度" min={0} max={clock.duration || 1} step={0.1}
+        aria-valuetext={mediaTime(clock.at) + ' / ' + mediaTime(clock.duration)}
         disabled={!clock.duration || prepared?.streaming} value={Math.min(clock.at, clock.duration)} onChange={event => {
           const node = video.current;
           if (node) { node.currentTime = Number(event.target.value); sourceState.current = undefined; report(node); }
@@ -383,7 +384,7 @@ export function VideoAsset({ context, workId, item, active, releaseWhenInactive,
       <div className="b-transport-row">
         <IconButton className="b-transport-button" label={playing ? '暂停' : '播放'} icon={playing ? 'pause' : 'play'} onClick={toggle} />
         <span className="b-time">{mediaTime(clock.at)} / {clock.duration ? mediaTime(clock.duration) : '–:––'}</span>
-        {prepared?.streaming && <span className="b-time">兼容流生成中</span>}
+        {prepared?.streaming && <span className="b-time b-stream-status">兼容流生成中</span>}
         <IconButton className="b-transport-button b-transport-mute" label={muted ? '开声音' : '静音'}
           icon={muted ? 'mute' : 'sound'} aria-pressed={muted} onClick={() => setSound(muted ? rememberedVolume.current : 0)} />
         <input className="b-volume" aria-label="音量" type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume}

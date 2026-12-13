@@ -189,7 +189,10 @@ export function SubscriptionsPage(props: PageSlotProps<'subscriptions'>) {
         <div className="pc-list">{visible.map(item => <AuthorRow key={item.id} author={item}
           identity={item.author_key ?? verified.get(item.id)} located={active && item.id === located?.id}
           context={context} changed={changed} />)}</div>
-        {!visible.length && !authorsError && !authorLoading && <EmptyState title={query || starred ? '没有匹配的博主' : '还没有登记博主'} />}
+        {!visible.length && !authorsError && !authorLoading && <EmptyState title={query || starred ? '没有匹配的博主' : '还没有登记博主'}
+          action={query || starred ? <button type="button" className="btn" onClick={() => {
+            setQuery(''); setStarred(false);
+          }}>清除筛选</button> : undefined} />}
         <CommentBatch context={context} active={active} />
       </> : <>
         <div className="pc-tools cr5-subscription-filter">

@@ -152,6 +152,7 @@ export function Gallery({ page, authorKey, favorites = false, tag, toolbar, rend
 
 function SearchFilters({ page }: { page: PageSlotProps<'library'> }) {
   const query = page.route.query;
+  const filtered = Boolean(query.favorite || query.sort || query.media_type);
   const [filterOpen, setFilterOpen] = useState(false);
   const [draft, setDraft] = useState(query.q ?? '');
   useEffect(() => setDraft(query.q ?? ''), [query.q]);
@@ -168,18 +169,32 @@ function SearchFilters({ page }: { page: PageSlotProps<'library'> }) {
         maxLength={200} value={draft} onChange={event => setDraft(event.target.value)} />
       <button type="submit" className="btn">搜索</button>
     </form>
-    <button type="button" className="btn cr5-library-filter" aria-haspopup="dialog" onClick={() => setFilterOpen(true)}>筛选</button>
+    <button type="button" className="btn cr5-library-filter" aria-haspopup="dialog" aria-expanded={filterOpen}
+      data-filtered={filtered} onClick={() => setFilterOpen(true)}><Icon name="filter" />{filtered ? '已筛选' : '筛选'}</button>
     {filterOpen && <Drawer title="作品筛选" onClose={() => setFilterOpen(false)}>
     <div className="b-filters-row">
+      <label>媒体类型
       <select className="select" aria-label="媒体类型" value={query.media_type ?? 'all'} onChange={event => set('media_type', event.target.value === 'all' ? '' : event.target.value)}>
         <option value="all">全部</option><option value="video">视频</option><option value="images">图集 / 实况</option>
-      </select>
-      <select className="select" aria-label="作品排序" value={query.sort ?? 'newest'} onChange={event => set('sort', event.target.value === 'newest' ? '' : event.target.value)}>
+      </select></label>
+      <label>作品排序<select className="select" aria-label="作品排序" value={query.sort ?? 'newest'} onChange={event => set('sort', event.target.value === 'newest' ? '' : event.target.value)}>
         <option value="newest">最新入库</option><option value="duration_desc">时长最长</option><option value="title_asc">按标题</option>
-      </select>
+      </select></label>
       <label className="b-check"><input type="checkbox" checked={query.favorite === 'true'} onChange={event => set('favorite', event.target.checked ? 'true' : '')} />仅收藏</label>
+      <div className="row">
+        <button type="button" className="btn" disabled={!filtered} onClick={() => {
+          page.context.navigate(section('library', query.q ? { q: query.q } : {}), { replace: true });
+        }}>重置筛选</button>
+        <button type="button" className="btn primary grow" onClick={() => setFilterOpen(false)}>完成</button>
+      </div>
     </div>
     </Drawer>}
+
+  </div>;
+}
+
+export function LibraryPage(page: PageSlotProps<'library'>) {
+  return <><page.Header title="视频库">
     <nav className="cr5-library-links" aria-label="库内浏览">
       {(['history', 'favorites'] as const).map(name => <a key={name} className="chip" href={routeHref(section(name))}
         onClick={event => {
@@ -187,9 +202,5 @@ function SearchFilters({ page }: { page: PageSlotProps<'library'> }) {
           event.preventDefault(); page.context.navigate(section(name));
         }}>{name === 'history' ? '历史' : '收藏'}</a>)}
     </nav>
-  </div>;
-}
-
-export function LibraryPage(page: PageSlotProps<'library'>) {
-  return <><page.Header title="视频库" /><Gallery page={page} toolbar={<SearchFilters page={page} />} /></>;
+  </page.Header><Gallery page={page} toolbar={<SearchFilters page={page} />} /></>;
 }

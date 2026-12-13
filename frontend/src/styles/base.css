@@ -1,53 +1,53 @@
 :root {
   color-scheme: dark;
-  --bg: #161617;
-  --nav: #202022;
-  --panel: #202022;
-  --fill: #2b2b2e;
-  --line: #38383b;
-  --control-line: #76767a;
-  --fg: #f5f5f7;
-  --muted: #b1b1b7;
-  --quiet: #9a9aa1;
-  --accent: #68aaff;
-  --accent-bg: #243750;
-  --accent-text: #111923;
-  --good: #64d9ab;
+  --bg: #0d0e12;
+  --nav: #111217;
+  --panel: #17181e;
+  --fill: #24262f;
+  --line: #2c2e37;
+  --control-line: #656977;
+  --fg: #f7f7fa;
+  --muted: #b9bbc6;
+  --quiet: #989ba9;
+  --accent: #ff7185;
+  --accent-bg: #39202b;
+  --accent-text: #230910;
+  --good: #57ddce;
   --warn: #ffc777;
   --bad: #ff8198;
   --border: #ffffff25;
-  --focus: #8cbfff;
+  --focus: #70ded6;
   --nav-width: 208px;
   --bottom-height: 60px;
   --page-gutter: 32px;
   --header-height: 76px;
-  --radius-control: 8px;
-  --radius-group: 12px;
-  --radius-sheet: 16px;
+  --radius-control: 11px;
+  --radius-group: 14px;
+  --radius-sheet: 20px;
 }
 :root[data-theme=light] {
   color-scheme: light;
-  --bg: #f5f5f7;
-  --nav: #fcfcfd;
+  --bg: #f5f6f9;
+  --nav: #ffffff;
   --panel: #fff;
-  --fill: #ebebef;
-  --line: #d9d9df;
-  --control-line: #85858c;
-  --fg: #1d1d1f;
-  --muted: #55555d;
-  --quiet: #63636d;
-  --accent: #005fcc;
-  --accent-bg: #e5effc;
+  --fill: #edeef3;
+  --line: #e1e3ea;
+  --control-line: #878b98;
+  --fg: #151620;
+  --muted: #555969;
+  --quiet: #636779;
+  --accent: #c82246;
+  --accent-bg: #ffe7ed;
   --accent-text: #fff;
   --good: #137451;
   --warn: #825405;
   --bad: #ad1f40;
   --border: #18191e30;
-  --focus: #005fcc;
+  --focus: #00746d;
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-body { font: 14px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; background: var(--bg); color: var(--fg); }
+body { font: 14px/21px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; background: var(--bg); color: var(--fg); }
 button, input, select, textarea { color: inherit; font: inherit; font-variant-numeric: inherit; }
 button, a { touch-action: manipulation; }
 button { padding: 0; border: 0; background: none; cursor: pointer; }
@@ -73,7 +73,7 @@ h1, h2, h3, p { margin: 0; }
 .iconbtn { width: 44px; flex: none; }
 .primary { background: var(--accent); color: var(--accent-text); font-weight: 650; }
 .chip[aria-pressed=true], .selected { background: var(--accent-bg); color: var(--accent); font-weight: 650; }
-.field, .select { border: 1px solid var(--control-line); background: var(--panel); padding: 0 12px; }
+.field, .select { border: 1px solid var(--line); background: var(--fill); padding: 0 12px; }
 .field::placeholder { color: var(--muted); }
 input[type=range], progress { accent-color: var(--accent); }
 kbd { font: 11px/16px system-ui, sans-serif; padding: 2px 4px; color: var(--muted); background: var(--fill); border: 1px solid var(--line); border-radius: 4px; white-space: nowrap; }
@@ -87,3 +87,15 @@ kbd { font: 11px/16px system-ui, sans-serif; padding: 2px 4px; color: var(--mute
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 
+:root { --signal: #fc385c; --aqua: #50dcd1; --lift: 0 16px 64px #0004; }
+:root[data-theme=light] { --signal: #cc2043; --aqua: #00766f; --lift: 0 16px 64px #1d253317; }
+* { scrollbar-width: thin; scrollbar-color: var(--control-line) transparent; }
+button, a, .field, .select { transition: background-color .16s, color .16s, border-color .16s; }
+.field:hover, .select:hover { border-color: var(--control-line); }
+.field:focus, .select:focus { background: var(--panel); }
+.chip { border-radius: 100px; }
+.btn.primary { background: #d51f46; color: white; }
+::selection { color: var(--fg); background: var(--accent-bg); }
+@media (max-width: 768px) {
+  input.field, textarea.field, select.select { font-size: 16px; }
+}

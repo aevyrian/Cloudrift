@@ -191,8 +191,10 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
   compact: boolean; more: boolean; setMore: (open: boolean) => void;
   prefs: Preferences; wheel: RefObject<{ at: number; moved: number }>;
 }) {
+  const [clean, setClean] = useState(false);
+  const mediaZone = useRef<HTMLDivElement>(null);
   const manifest = workManifest(work);
-  const [page, setPage] = useState(initialResume?.item ?? 0);
+  const [page, setPage] = useState(() => Math.max(0, Math.min(initialResume?.item ?? 0, manifest.length - 1)));
   const item = manifest[page];
   const position = useRef<PlaybackResume | undefined>(initialResume?.position);
   const gesture = useRef<{ id: number; x: number; y: number } | undefined>(undefined);
@@ -221,6 +223,15 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
       if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
         document.querySelector('dialog[open]') ||
         (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),video,audio,dialog,[role=slider],[role=spinbutton],[role=combobox]'))) return;
+      if (event.key.toLowerCase() === 'h') {
+        event.preventDefault();
+        setClean(value => !value);
+      }
+      if (event.key === ' ' && !event.shiftKey &&
+        !(event.target instanceof Element && event.target.closest('button,a,summary,[role=button]'))) {
+        const tap = mediaZone.current?.querySelector<HTMLButtonElement>('.b-media-tap');
+        if (tap) { event.preventDefault(); tap.click(); }
+      }
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
         stepWork(event.key === 'ArrowUp' ? -1 : 1);
@@ -260,7 +271,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
   };
 
   const footer = (controls: ReactNode) => <div className="b-stage-transport">
-    {isAlbum && <div className="b-album-steps">
+    {manifest.length > 1 && <div className="b-album-steps">
       <button className="btn" type="button" disabled={page === 0} onClick={() => stepImage(-1)}>上一张</button>
       <span aria-live="polite">{page + 1} / {manifest.length}{item?.kind === 'video' ? ' · 实况' : ''}</span>
       <button className="btn" type="button" disabled={page >= manifest.length - 1} onClick={() => stepImage(1)}>下一张</button>
@@ -271,7 +282,7 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
   </div>;
 
   return <>
-    <div className={'b-media-zone' + (isAlbum ? ' b-media-zone--album' : '')}
+    <div ref={mediaZone} className={'b-media-zone' + (isAlbum ? ' b-media-zone--album' : '')}
       onPointerDown={begin} onPointerUp={end} onPointerCancel={() => { gesture.current = undefined; }}
       onWheel={event => {
         if (compact || !enabled || activePanel || event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
@@ -296,9 +307,15 @@ function StageWork({ context, activePanel, work, onPrevious, onNext, hasPrevious
           onPointerUp={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>{footer(controls)}</div>} />}
     </div>
     {item?.kind !== 'video' && footer(null)}
+    <button className="b-clean" type="button" aria-pressed={clean}
+      onClick={() => setClean(value => !value)} title={prefs.hotkeys ? '切换清屏 (H)' : '切换清屏'}>
+      <Icon name="clean" />{clean ? '恢复' : '清屏'}
+    </button>
     <div className="b-stage-caption">
       <button type="button" className="b-stage-author ell" disabled={!id} onClick={openAuthor}>{work.author ? '@' + work.author : '身份待核实'}</button>
-      {work.description && <p title={work.description}>{work.description}</p>}
+      {work.description && <details className="b-caption-copy">
+        <summary title="展开或收起文案"><span>{work.description}</span></summary>
+      </details>}
     </div>
     <div className="b-stage-rail" aria-label="作品操作">
       <div className="b-stage-actions">

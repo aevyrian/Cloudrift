@@ -34,12 +34,16 @@ export function useGridWindow(ref: RefObject<HTMLElement | null>, viewport: RefO
     };
     update();
     const observer = new ResizeObserver(schedule);
+    // Dense mode can change the column count without resizing the viewport.
+    const appearance = new MutationObserver(schedule);
+    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['data-pc-dense'] });
     observer.observe(wall);
     observer.observe(scroller);
     scroller.addEventListener('scroll', schedule, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      appearance.disconnect();
       scroller.removeEventListener('scroll', schedule);
     };
   }, [ref, viewport, active, count > 0, scrollKey]);

@@ -45,6 +45,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.headers.authorization !== 'Bearer ' + credential) return json(401, { detail: '凭据已失效' });
     if (path === '/api/auth/session') return json(200, { version: '1.5.0-fixture', capabilities: { history_thumbnails: true } });
+    if (path === '/api/works/' + work) return json(200, {
+      id: work, author: '喵星编辑部', description: '猫咪环游', favorite: false, files: [],
+    });
     const query = request.searchParams.get('q');
     if (query && query !== '猫咪' && (path === '/api/library/v2' || path === '/api/library/authors')) {
       return json(200, { items: [], page_state: 'end' });
@@ -193,6 +196,15 @@ async function checkShell(setupPage, checkAuthorHome) {
   assert.equal(await desktop.locator('.sidebar').evaluate(el => el.getBoundingClientRect().width), 208);
   await desktop.screenshot({ path: fileURLToPath(new URL('desktop-1440x900.png', artifacts)) });
 
+  await desktop.locator('.b-clean').waitFor();
+  await desktop.keyboard.press('h');
+  assert.equal(await desktop.locator('.b-stage-rail').isVisible(), false);
+  await desktop.getByRole('button', { name: '恢复', exact: true }).click();
+  assert.equal(await desktop.locator('.b-stage-rail').isVisible(), true);
+  await desktop.getByRole('link', { name: '下载', exact: true }).click();
+  await desktop.getByRole('heading', { name: '队列概况' }).waitFor();
+  assert.equal(await desktop.locator('.cr5-submit').count(), 1);
+
   const search = desktop.getByRole('button', { name: '搜索 Ctrl K', exact: true });
   await search.focus();
   await desktop.keyboard.press('Control+k');
@@ -245,6 +257,17 @@ async function checkShell(setupPage, checkAuthorHome) {
   await mobile.screenshot({ path: fileURLToPath(new URL('mobile-390x844.png', artifacts)) });
   // Subscriptions keeps only its two tabs and filter/refresh; quick tools are on the library bar.
   await mobileNav.getByRole('link', { name: '库' }).click();
+  await mobile.getByRole('button', { name: '筛选', exact: true }).click();
+  await mobile.getByLabel('媒体类型', { exact: true }).selectOption('images');
+  await mobile.waitForURL('**/#/library?media_type=images');
+  if (!await mobile.getByRole('button', { name: '重置筛选' }).isVisible()) {
+    await mobile.getByRole('button', { name: '已筛选' }).click();
+  }
+  await mobile.getByRole('button', { name: '重置筛选' }).click();
+  await mobile.waitForURL('**/#/library');
+  if (await mobile.getByRole('button', { name: '完成', exact: true }).isVisible()) {
+    await mobile.getByRole('button', { name: '完成', exact: true }).click();
+  }
   await mobile.getByRole('button', { name: '任务', exact: true }).click();
   await mobile.getByRole('dialog', { name: '最近任务' }).waitFor();
   await mobile.screenshot({ path: fileURLToPath(new URL('mobile-tasks-390x844.png', artifacts)) });

@@ -22,6 +22,7 @@ const aliases = {
 };
 const shortcuts: readonly CommandResult[] = [
   ...primaryRoutes.map(name => ({ id: name, group: 'navigation' as const, label: routeLabels[name], aliases: aliases[name], route: section(name) })),
+  { id: 'creators', group: 'navigation', label: '博主管理', aliases: ['作者管理', '登记博主', '添加订阅'], route: section('subscriptions', { tab: 'authors' }) },
   { id: 'settings', group: 'navigation', label: '设置', route: section('settings') },
   { id: 'workbench', group: 'tasks', label: '进入工作台', aliases: ['任务', '查看任务', '下载'], route: section('workbench') },
   { id: 'download', group: 'tasks', label: '下载队列', aliases: ['添加下载', '下载链接', '作品下载'], route: section('workbench', { tab: 'downloads' }) },
@@ -154,6 +155,11 @@ export function CommandPalette({ providers, context, onClose, onSelect }: {
 
   function keydown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;
+    if (matches.length && (event.key === 'PageUp' || event.key === 'PageDown')) {
+      event.preventDefault();
+      setActive(Math.max(0, Math.min(matches.length - 1, index + (event.key === 'PageUp' ? -6 : 6))));
+      return;
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!matches.length) return;
       event.preventDefault();
@@ -171,7 +177,7 @@ export function CommandPalette({ providers, context, onClose, onSelect }: {
       <input ref={input} className="field grow" type="search" role="combobox" aria-label="搜索视频、博主、设置"
         aria-controls={id + '-list'} aria-expanded="true" aria-autocomplete="list"
         aria-activedescendant={matches.length ? id + '-' + index : undefined}
-        placeholder="搜索视频、博主、设置" value={query} onKeyDown={keydown}
+        maxLength={200} placeholder="搜索视频、博主、设置" value={query} onKeyDown={keydown}
         onChange={event => { setQuery(event.target.value); setActive(0); setRemote(undefined); }} />
       <IconButton label="关闭搜索" icon="close" onClick={onClose} />
     </header>
@@ -183,7 +189,7 @@ export function CommandPalette({ providers, context, onClose, onSelect }: {
           <div className="cmd-group" aria-hidden="true">{names[group]}</div>
           {grouped.map(({ item, resultIndex }) => <div key={item.id + ':' + routeHref(item.route)} id={id + '-' + resultIndex}
             role="option" aria-selected={index === resultIndex} data-selected={index === resultIndex} className="cmd-item"
-            onMouseDown={event => event.preventDefault()} onClick={() => select(item.route)}>
+            title={item.label} onMouseDown={event => event.preventDefault()} onClick={() => select(item.route)}>
             <Icon name={routeIcon(item.route)} /><span className="grow ell">{item.label}</span>
             {item.description && <small className="cmd-description ell">{item.description}</small>}
             <Icon name="right" />
